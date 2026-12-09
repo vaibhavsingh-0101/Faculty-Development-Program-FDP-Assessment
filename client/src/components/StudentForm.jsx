@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { getStudentValidationErrors } from '../utils/studentValidation.js'
 
 const statuses = ['Applied', 'Interview', 'Offered', 'Placed']
@@ -12,6 +12,7 @@ function StudentForm({ student, onClose, onSubmit }) {
   })
   const [errors, setErrors] = useState({})
   const [isSaving, setIsSaving] = useState(false)
+  const saveInProgress = useRef(false)
 
   function updateField(event) {
     const { name, value } = event.target
@@ -21,7 +22,7 @@ function StudentForm({ student, onClose, onSubmit }) {
 
   async function handleSubmit(event) {
     event.preventDefault()
-    if (isSaving) return
+    if (saveInProgress.current) return
 
     const validationErrors = getStudentValidationErrors(values)
     setErrors(validationErrors)
@@ -29,12 +30,14 @@ function StudentForm({ student, onClose, onSubmit }) {
       return
     }
 
+    saveInProgress.current = true
     setIsSaving(true)
     try {
       await onSubmit(values)
     } catch (submitError) {
       setErrors((current) => ({ ...current, form: submitError.message }))
     } finally {
+      saveInProgress.current = false
       setIsSaving(false)
     }
   }
@@ -52,22 +55,22 @@ function StudentForm({ student, onClose, onSubmit }) {
         <form className="student-form" onSubmit={handleSubmit} noValidate>
           <label className="form-field">
             Student name
-            <input name="name" value={values.name} onChange={updateField} autoFocus aria-invalid={Boolean(errors.name)} aria-describedby={errors.name ? 'student-name-error' : undefined} disabled={isSaving} />
+            <input name="name" value={values.name} onChange={updateField} autoFocus required aria-invalid={Boolean(errors.name)} aria-describedby={errors.name ? 'student-name-error' : undefined} disabled={isSaving} />
             {errors.name && <span className="field-error" id="student-name-error">{errors.name}</span>}
           </label>
           <label className="form-field">
             Email address
-            <input name="email" type="email" value={values.email} onChange={updateField} aria-invalid={Boolean(errors.email)} aria-describedby={errors.email ? 'student-email-error' : undefined} disabled={isSaving} />
+            <input name="email" type="email" value={values.email} onChange={updateField} required aria-invalid={Boolean(errors.email)} aria-describedby={errors.email ? 'student-email-error' : undefined} disabled={isSaving} />
             {errors.email && <span className="field-error" id="student-email-error">{errors.email}</span>}
           </label>
           <label className="form-field">
             Course
-            <input name="course" value={values.course} onChange={updateField} placeholder="e.g. B.Tech CSE" aria-invalid={Boolean(errors.course)} aria-describedby={errors.course ? 'student-course-error' : undefined} disabled={isSaving} />
+            <input name="course" value={values.course} onChange={updateField} placeholder="e.g. B.Tech CSE" required aria-invalid={Boolean(errors.course)} aria-describedby={errors.course ? 'student-course-error' : undefined} disabled={isSaving} />
             {errors.course && <span className="field-error" id="student-course-error">{errors.course}</span>}
           </label>
           <label className="form-field">
             Placement status
-            <select name="status" value={values.status} onChange={updateField} aria-invalid={Boolean(errors.status)} aria-describedby={errors.status ? 'student-status-error' : undefined} disabled={isSaving}>
+            <select name="status" value={values.status} onChange={updateField} required aria-invalid={Boolean(errors.status)} aria-describedby={errors.status ? 'student-status-error' : undefined} disabled={isSaving}>
               {statuses.map((status) => <option key={status}>{status}</option>)}
             </select>
             {errors.status && <span className="field-error" id="student-status-error">{errors.status}</span>}

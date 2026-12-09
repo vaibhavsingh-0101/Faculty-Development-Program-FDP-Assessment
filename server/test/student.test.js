@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import mongoose from 'mongoose'
 import Student from '../src/models/Student.js'
+import { listStudents } from '../src/controllers/studentController.js'
 import { buildStudentQuery } from '../src/utils/studentQuery.js'
 import { getStudentWriteError } from '../src/utils/studentErrors.js'
 import { assessmentStudents } from '../src/data/assessmentStudents.js'
@@ -72,4 +73,96 @@ test('list query validates and applies search, status, and pagination', () => {
   assert.throws(() => buildStudentQuery({ limit: '101' }), /must not exceed 100/)
   assert.throws(() => buildStudentQuery({ status: 'Pending' }), /status.*invalid/i)
   assert.throws(() => buildStudentQuery({ q: ['one', 'two'] }), /provided once/)
+})
+
+test('student list endpoint combines filters and returns pagination metadata', async () => {
+  const originalFind = Student.find
+  const originalCountDocuments = Student.countDocuments
+  const records = [{ _id: 'student-1', name: 'Aditi Sharma' }]
+  let actualFilter
+  let actualSkip
+  let actualLimit
+  let responseStatus
+  let responseBody
+
+  Student.find = (filter) => {
+    actualFilter = filter
+    return {
+      sort() {
+        return this
+      },
+      skip(value) {
+        actualSkip = value
+        return this
+      },
+      limit(value) {
+        actualLimit = value
+        return Promise.resolve(records)
+      },
+    }
+  }
+  Student.countDocuments = async (filter) => {
+    assert.deepEqual(filter, actualFilter)
+    return 6
+  }
+
+  try {
+    await listStudents(
+      { query: { q: 'Aditi.*', status: 'Applied', page: '2', limit: '5' } },
+      {
+        status(value) {
+          responseStatus = value
+          return this
+        },
+        json(value) {
+          responseBody = value
+          return this
+        },
+      },
+    )
+  } finally {
+    Student.find = originalFind
+    Student.countDocuments = originalCountDocuments
+  }
+
+  assert.equal(responseStatus, 200)
+  assert.deepEqual(actualFilter, {
+    status: 'Applied',
+    $or: [
+      { name: { $regex: 'Aditi\\.\\*', $options: 'i' } },
+      { email: { $regex: 'Aditi\\.\\*', $options: 'i' } },
+    ],
+  })
+  assert.equal(actualSkip, 5)
+  assert.equal(actualLimit, 5)
+  assert.deepEqual(responseBody, {
+    success: true,
+    data: records,
+    pagination: { page: 2, pageSize: 5, total: 6, pages: 2 },
+  })
+})
+
+test('student list endpoint returns a consistent client error for invalid parameters', async () => {
+  let responseStatus
+  let responseBody
+
+  await listStudents(
+    { query: { page: '0' } },
+    {
+      status(value) {
+        responseStatus = value
+        return this
+      },
+      json(value) {
+        responseBody = value
+        return this
+      },
+    },
+  )
+
+  assert.equal(responseStatus, 400)
+  assert.deepEqual(responseBody, {
+    success: false,
+    message: 'Query parameter "page" must be a positive integer',
+  })
 })

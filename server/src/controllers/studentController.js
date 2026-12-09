@@ -5,32 +5,20 @@ import { getStudentWriteError } from "../utils/studentErrors.js";
 
 function sendWriteError(error, res) {
   const result = getStudentWriteError(error, mongoose);
-  return res.status(result.status).json({ success: false, message: result.message });
+  return res
+    .status(result.status)
+    .json({ success: false, message: result.message });
 }
 
 export async function listStudents(req, res) {
-  let query;
   try {
-    query = buildStudentQuery(req.query);
-  } catch (error) {
-    return res.status(400).json({ success: false, message: error.message });
-  }
-
-  const { filter, page, pageSize } = query;
-  const mongoFilter = {};
-  if (filter.status) mongoFilter.status = filter.status;
-  if (filter.search) {
-    const escapedSearch = filter.search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    mongoFilter.$or = [
-      { name: { $regex: escapedSearch, $options: "i" } },
-      { email: { $regex: escapedSearch, $options: "i" } },
-    ];
-  }
-
-  try {
+    const { filter, page, pageSize } = buildStudentQuery(req.query);
     const [students, total] = await Promise.all([
-      Student.find(mongoFilter).sort({ createdAt: -1 }).skip((page - 1) * pageSize).limit(pageSize),
-      Student.countDocuments(mongoFilter),
+      Student.find(filter)
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * pageSize)
+        .limit(pageSize),
+      Student.countDocuments(filter),
     ]);
     return res.status(200).json({
       success: true,
@@ -38,15 +26,13 @@ export async function listStudents(req, res) {
       pagination: { page, pageSize, total, pages: Math.ceil(total / pageSize) },
     });
   } catch {
-    return res.status(500).json({ success: false, message: "Unable to load students" });
+    return res
+      .status(500)
+      .json({ success: false, message: "Unable to load students" });
   }
 }
 
 export async function createStudent(req, res) {
-  if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
-    return res.status(400).json({ success: false, message: "Student data must be a JSON object" });
-  }
-
   try {
     const student = await Student.create(req.body);
     return res.status(201).json({ success: true, data: student });
@@ -56,20 +42,21 @@ export async function createStudent(req, res) {
 }
 
 export async function updateStudent(req, res) {
-  if (!mongoose.isObjectIdOrHexString(req.params.id)) {
-    return res.status(400).json({ success: false, message: "Student ID is invalid" });
-  }
-  if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
-    return res.status(400).json({ success: false, message: "Student data must be a JSON object" });
-  }
-
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid student ID",
+      });
+    }
+    // Challenge 4: validate the ObjectId and enable update validators before saving.
     const student = await Student.findByIdAndUpdate(req.params.id, req.body, {
       new: true,
-      runValidators: true,
     });
     if (!student) {
-      return res.status(404).json({ success: false, message: "Student not found" });
+      return res
+        .status(404)
+        .json({ success: false, message: "Student not found" });
     }
 
     return res.status(200).json({ success: true, data: student });
