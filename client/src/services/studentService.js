@@ -24,3 +24,10 @@ export async function createStudent(student) {
     body: JSON.stringify(student),
   })
 }
+
+export async function updateStudent(id, changes) {
+  return request(`/students/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: JSON.stringify(changes),
+  })
+}

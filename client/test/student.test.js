@@ -17,12 +17,18 @@ test('form validation rejects missing required fields', () => {
   assert.equal(validateStudent({ name: 'Aditi Sharma', email: 'a@example.edu', course: 'BCA' }), '')
 })
 
-test('challenge 1: search and status filtering work together', { todo: 'Candidate implementation' }, () => {
+test('challenge 1: search and status filtering work together', () => {
   assert.deepEqual(filterStudents(sampleStudents, 'SHARMA', 'Applied'), [sampleStudents[0]])
+  assert.deepEqual(filterStudents(sampleStudents, 'sharma', 'Placed'), [])
+  assert.deepEqual(filterStudents(sampleStudents, '  ', 'All statuses'), sampleStudents)
 })
 
-test('challenge 2: malformed and duplicate email values are rejected', { todo: 'Candidate implementation' }, () => {
+test('challenge 2: malformed and duplicate email values are rejected', () => {
   assert.match(validateStudent({ name: 'Aditi', email: 'not-an-email', course: 'BCA' }), /email/i)
+
+  const duplicate = { name: 'Copy', email: ' ADITI.SHARMA@example.edu ', course: 'BCA', status: 'Applied' }
+  assert.match(validateStudent(duplicate, sampleStudents), /already/i)
+  assert.equal(validateStudent(duplicate, sampleStudents, 'sample-1'), '')
 })
 
 test('student service reports failed responses instead of returning success data', async () => {

@@ -2,15 +2,16 @@ import { useEffect, useState } from 'react'
 import StudentForm from './components/StudentForm.jsx'
 import StudentTable from './components/StudentTable.jsx'
 import { sampleStudents } from './data/sampleStudents.js'
-import { createStudent, fetchStudents } from './services/studentService.js'
-import { filterStudents } from './utils/studentFilters.js'
+import { createStudent, fetchStudents, updateStudent } from './services/studentService.js'
+import { ALL_STATUSES, filterStudents } from './utils/studentFilters.js'
+import { PLACEMENT_STATUSES } from './utils/studentValidation.js'
 import './App.css'
 
 function App() {
   const [apiStudents, setApiStudents] = useState([])
   const [previewStudents, setPreviewStudents] = useState(sampleStudents)
   const [query, setQuery] = useState('')
-  const [statusFilter, setStatusFilter] = useState('All statuses')
+  const [statusFilter, setStatusFilter] = useState(ALL_STATUSES)
   const [source, setSource] = useState('api')
   const [refreshKey, setRefreshKey] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -30,6 +31,7 @@ function App() {
   }, [source, refreshKey])
 
   const visibleStudents = filterStudents(students, query, statusFilter)
+  const hasFilters = Boolean(query.trim()) || statusFilter !== ALL_STATUSES
   const placedCount = students.filter((student) => student.status === 'Placed').length
   const offeredCount = students.filter((student) => student.status === 'Offered').length
 
@@ -57,17 +59,37 @@ function App() {
     setRefreshKey((key) => key + 1)
   }
 
-  async function handleSave(values) {
-    if (source === 'preview') {
-      setPreviewStudents((current) => [{ ...values, _id: crypto.randomUUID() }, ...current])
-    } else {
-      const created = await createStudent(values)
-      setApiStudents((current) => [created, ...current])
+  function clearFilters() {
+    setQuery('')
+    setStatusFilter(ALL_STATUSES)
+  }
+
+  async function saveStudent(values) {
+    const isPreview = source === 'preview'
+    const setList = isPreview ? setPreviewStudents : setApiStudents
+
+    if (editingStudent) {
+      const updated = isPreview
+        ? { ...editingStudent, ...values }
+        : await updateStudent(editingStudent._id, values)
+      setList((current) => current.map((item) => (item._id === updated._id ? updated : item)))
+      return updated
     }
+
+    const created = isPreview
+      ? { ...values, _id: crypto.randomUUID() }
+      : await createStudent(values)
+    setList((current) => [created, ...current])
+    return created
+  }
+
+  async function handleSave(values) {
+    const wasEditing = Boolean(editingStudent)
+    const saved = await saveStudent(values)
 
     setFormOpen(false)
     setEditingStudent(null)
-    setNotice(editingStudent ? 'Student updated.' : 'Student added.')
+    setNotice(wasEditing ? `${saved.name}'s record was updated.` : `${saved.name} was added to the directory.`)
   }
 
   return (
@@ -154,22 +176,18 @@ function App() {
               />
               {query && <button type="button" aria-label="Clear search" onClick={() => setQuery('')}>×</button>}
             </label>
+
             <label className="filter-field">
               <span className="sr-only">Filter by placement status</span>
               <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
-                <option>All statuses</option>
-                <option>Applied</option>
-                <option>Interview</option>
-                <option>Offered</option>
-                <option>Placed</option>
+                <option>{ALL_STATUSES}</option>
+                {PLACEMENT_STATUSES.map((status) => <option key={status}>{status}</option>)}
               </select>
             </label>
-            {(query || statusFilter !== 'All statuses') && (
-              <button
-                className="text-button clear-filters"
-                type="button"
-                onClick={() => { setQuery(''); setStatusFilter('All statuses') }}
-              >Clear filters</button>
+            {hasFilters && (
+              <button className="text-button clear-filters" type="button" onClick={clearFilters}>
+                Clear filters
+              </button>
             )}
             <span className="record-count">{visibleStudents.length} RECORDS</span>
           </div>
@@ -185,15 +203,24 @@ function App() {
           {!error && !loading && (
             <StudentTable
               students={visibleStudents}
-              hasFilters={Boolean(query || statusFilter !== 'All statuses')}
+              hasFilters={hasFilters}
               onEdit={openEditForm}
             />
           )}
+
+          <div className="page-footer form-actions">
+            <button>
+              Prev
+            </button>
+            <button>next</button>
+          </div>
           <div className="table-footer">
             <span>PLACEMENT OFFICE <i /></span>
             <span>{source === 'preview' ? 'SAMPLE DATA' : 'LIVE RECORDS'}</span>
           </div>
         </section>
+
+
       </section>
 
       <footer className="page-footer">
@@ -204,6 +231,7 @@ function App() {
       {formOpen && (
         <StudentForm
           student={editingStudent}
+          existingStudents={students}
           onClose={() => { setFormOpen(false); setEditingStudent(null) }}
           onSubmit={handleSave}
         />
