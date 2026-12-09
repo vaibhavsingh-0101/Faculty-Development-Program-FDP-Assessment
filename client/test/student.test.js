@@ -17,8 +17,14 @@ test('form validation rejects missing required fields', () => {
   assert.equal(validateStudent({ name: 'Aditi Sharma', email: 'a@example.edu', course: 'BCA' }), '')
 })
 
-test('challenge 1: search and status filtering work together', { todo: 'Candidate implementation' }, () => {
+test('challenge 1: search and status filtering work together', () => {
   assert.deepEqual(filterStudents(sampleStudents, 'SHARMA', 'Applied'), [sampleStudents[0]])
+  assert.deepEqual(filterStudents(sampleStudents, 'example.edu', 'Applied'), [
+    sampleStudents[0],
+    sampleStudents[4],
+  ])
+  assert.deepEqual(filterStudents(sampleStudents, '', 'All statuses'), sampleStudents)
+  assert.deepEqual(filterStudents(sampleStudents, 'rahul', 'Placed'), [])
 })
 
 test('challenge 2: malformed and duplicate email values are rejected', { todo: 'Candidate implementation' }, () => {
