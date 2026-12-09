@@ -1,34 +1,44 @@
 import { useState } from 'react'
-import { validateStudent } from '../utils/studentValidation.js'
+import { validateStudentFields } from '../utils/studentValidation.js'
 
 const statuses = ['Applied', 'Interview', 'Offered', 'Placed']
 
-function StudentForm({ student, onClose, onSubmit }) {
+function StudentForm({ student, existingStudents = [], onClose, onSubmit }) {
   const [values, setValues] = useState({
     name: student?.name ?? '',
     email: student?.email ?? '',
     course: student?.course ?? '',
     status: student?.status ?? 'Applied',
   })
-  const [error, setError] = useState('')
+  const [errors, setErrors] = useState({})
+  const [submitError, setSubmitError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
 
   function updateField(event) {
     setValues((current) => ({ ...current, [event.target.name]: event.target.value }))
-    setError('')
+    setErrors((current) => ({ ...current, [event.target.name]: undefined }))
+    setSubmitError('')
   }
 
   async function handleSubmit(event) {
     event.preventDefault()
-    const validationMessage = validateStudent(values)
-    if (validationMessage) {
-      setError(validationMessage)
+    const validationErrors = validateStudentFields(
+      values,
+      existingStudents,
+      student?._id ?? student?.id ?? null,
+    )
+    if (Object.keys(validationErrors).length > 0) {
+      setErrors(validationErrors)
       return
     }
 
+    setSubmitting(true)
     try {
       await onSubmit(values)
     } catch (submitError) {
-      setError(submitError.message)
+      setSubmitError(submitError.message)
+    } finally {
+      setSubmitting(false)
     }
   }
 
@@ -46,25 +56,31 @@ function StudentForm({ student, onClose, onSubmit }) {
           <label className="form-field">
             Student name
             <input name="name" value={values.name} onChange={updateField} autoFocus />
+            {errors.name && <p className="form-error">{errors.name}</p>}
           </label>
           <label className="form-field">
             Email address
             <input name="email" type="email" value={values.email} onChange={updateField} />
+            {errors.email && <p className="form-error">{errors.email}</p>}
           </label>
           <label className="form-field">
             Course
             <input name="course" value={values.course} onChange={updateField} placeholder="e.g. B.Tech CSE" />
+            {errors.course && <p className="form-error">{errors.course}</p>}
           </label>
           <label className="form-field">
             Placement status
             <select name="status" value={values.status} onChange={updateField}>
               {statuses.map((status) => <option key={status}>{status}</option>)}
             </select>
+            {errors.status && <p className="form-error">{errors.status}</p>}
           </label>
-          {error && <p className="form-error" role="alert">{error}</p>}
+          {submitError && <p className="form-error" role="alert">{submitError}</p>}
           <div className="form-actions">
-            <button className="cancel-button" type="button" onClick={onClose}>Cancel</button>
-            <button className="primary-button" type="submit">{student ? 'Save changes' : 'Add student'}</button>
+            <button className="cancel-button" type="button" onClick={onClose} disabled={submitting}>Cancel</button>
+            <button className="primary-button" type="submit" disabled={submitting}>
+              {submitting ? 'Saving…' : student ? 'Save changes' : 'Add student'}
+            </button>
           </div>
         </form>
       </section>
