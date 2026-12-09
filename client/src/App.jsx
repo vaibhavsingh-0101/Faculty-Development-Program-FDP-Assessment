@@ -28,8 +28,6 @@ function App() {
 
     const controller = new AbortController()
     const currentRequestId = ++requestId.current
-    setLoading(true)
-    setError('')
 
     fetchStudents({
       q: query,
@@ -102,6 +100,8 @@ function App() {
         await createStudent(values)
       }
       setPage(1)
+      setLoading(true)
+      setError('')
       setRefreshKey((key) => key + 1)
     }
 
@@ -114,12 +114,16 @@ function App() {
     requestId.current += 1
     setQuery(value)
     setPage(1)
+    setLoading(source === 'api')
+    setError('')
   }
 
   function changeStatus(value) {
     requestId.current += 1
     setStatusFilter(value)
     setPage(1)
+    setLoading(source === 'api')
+    setError('')
   }
 
   function clearFilters() {
@@ -127,6 +131,15 @@ function App() {
     setQuery('')
     setStatusFilter('All statuses')
     setPage(1)
+    setLoading(source === 'api')
+    setError('')
+  }
+
+  function changePage(nextPage) {
+    requestId.current += 1
+    setPage(nextPage)
+    setLoading(true)
+    setError('')
   }
 
   return (
@@ -253,14 +266,14 @@ function App() {
               <button
                 className="cancel-button"
                 type="button"
-                onClick={() => { requestId.current += 1; setPage((current) => current - 1) }}
+                onClick={() => changePage(page - 1)}
                 disabled={page <= 1}
               >Previous</button>
               <span>Page {pagination.page} of {pagination.pages}</span>
               <button
                 className="cancel-button"
                 type="button"
-                onClick={() => { requestId.current += 1; setPage((current) => current + 1) }}
+                onClick={() => changePage(page + 1)}
                 disabled={page >= pagination.pages}
               >Next</button>
             </nav>

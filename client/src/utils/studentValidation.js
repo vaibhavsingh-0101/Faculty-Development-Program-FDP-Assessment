@@ -1,8 +1,8 @@
 export function validateStudent(student) {
   const errors = {}
-  const name = student.name.trim()
-  const email = student.email.trim()
-  const course = student.course.trim()
+  const name = typeof student?.name === 'string' ? student.name.trim() : ''
+  const email = typeof student?.email === 'string' ? student.email.trim() : ''
+  const course = typeof student?.course === 'string' ? student.course.trim() : ''
 
   if (!name) errors.name = 'Student name is required.'
   if (!email) {

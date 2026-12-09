@@ -64,4 +64,6 @@ test('list query rejects invalid status and pagination values', () => {
   assert.throws(() => buildStudentQuery({ status: 'Pending' }), /valid placement status/i)
   assert.throws(() => buildStudentQuery({ page: '0' }), /page/i)
   assert.throws(() => buildStudentQuery({ limit: '101' }), /limit/i)
+  assert.throws(() => buildStudentQuery({ q: ['first', 'second'] }), /provided once/i)
+  assert.throws(() => buildStudentQuery({ q: {} }), /must be a string/i)
 })

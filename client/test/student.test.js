@@ -13,6 +13,12 @@ test('sample preview contains the five fictional placement records', () => {
 })
 
 test('form validation rejects missing required fields', () => {
+  assert.deepEqual(validateStudent({}), {
+    name: 'Student name is required.',
+    email: 'Email address is required.',
+    course: 'Course is required.',
+    status: 'Choose a valid placement status.',
+  })
   assert.deepEqual(validateStudent({ name: '', email: 'a@example.edu', course: 'BCA', status: 'Applied' }), {
     name: 'Student name is required.',
   })

@@ -16,6 +16,9 @@ function readSingleValue(query, key, alias) {
   if (Array.isArray(value)) {
     throw new StudentQueryError(`Query parameter "${key}" must be provided once`);
   }
+  if (value !== undefined && typeof value !== "string") {
+    throw new StudentQueryError(`Query parameter "${key}" must be a string`);
+  }
   return value;
 }
 
