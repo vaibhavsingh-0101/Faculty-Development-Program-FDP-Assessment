@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import mongoose from 'mongoose'
 import Student from '../src/models/Student.js'
 import { buildStudentQuery, toMongoStudentFilter } from '../src/utils/studentQuery.js'
-import { getStudentWriteError } from '../src/utils/studentErrors.js'
+import { getStudentWriteError, isStudentId } from '../src/utils/studentErrors.js'
 import { assessmentStudents } from '../src/data/assessmentStudents.js'
 
 test('assessment seed records are unique and valid for the Student schema', async () => {
@@ -43,6 +43,32 @@ test('duplicate email database errors map to HTTP 409', () => {
   assert.deepEqual(getStudentWriteError({ code: 11000 }, mongoose), {
     status: 409,
     message: 'A student with this email already exists',
+  })
+})
+
+test('challenge 4: invalid student data and ids become client errors', async () => {
+  assert.equal(isStudentId('507f1f77bcf86cd799439011', mongoose), true)
+  assert.equal(isStudentId('not-an-id', mongoose), false)
+
+  const cast = new mongoose.Error.CastError('ObjectId', 'bad', '_id')
+  assert.deepEqual(getStudentWriteError(cast, mongoose), {
+    status: 400,
+    message: 'Invalid student id',
+  })
+
+  const student = new Student({
+    name: 'Aditi Sharma',
+    email: 'not-an-email',
+    course: 'B.Tech CSE',
+    status: 'Pending',
+  })
+  await assert.rejects(student.validate(), (error) => {
+    const result = getStudentWriteError(error, mongoose)
+    assert.equal(result.status, 400)
+    assert.equal(result.errors.email, 'Enter a valid email address.')
+    assert.match(result.errors.status, /Applied, Interview, Offered, or Placed/)
+    assert.equal(result.message.includes('stack'), false)
+    return true
   })
 })
 

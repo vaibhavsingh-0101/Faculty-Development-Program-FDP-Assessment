@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { sampleStudents } from '../src/data/sampleStudents.js'
 import { validateStudent } from '../src/utils/studentValidation.js'
 import { filterStudents } from '../src/utils/studentFilters.js'
-import { createStudent, fetchStudents } from '../src/services/studentService.js'
+import { buildStudentSearchParams, createStudent, fetchStudents } from '../src/services/studentService.js'
 
 test('sample preview contains the five fictional placement records', () => {
   assert.equal(sampleStudents.length, 5)
@@ -29,6 +29,14 @@ test('challenge 2: malformed and duplicate email values are rejected', () => {
   const duplicate = { name: 'Copy', email: ' ADITI.SHARMA@example.edu ', course: 'BCA', status: 'Applied' }
   assert.match(validateStudent(duplicate, sampleStudents), /already/i)
   assert.equal(validateStudent(duplicate, sampleStudents, 'sample-1'), '')
+})
+
+test('student requests send search, status, and pagination', () => {
+  assert.equal(
+    buildStudentSearchParams({ q: ' Aanya ', status: 'Applied', page: 2, pageSize: 5 }).toString(),
+    'q=Aanya&status=Applied&page=2&pageSize=5',
+  )
+  assert.equal(buildStudentSearchParams({ q: ' ', status: 'All statuses' }).toString(), 'page=1&pageSize=10')
 })
 
 test('student service reports failed responses instead of returning success data', async () => {

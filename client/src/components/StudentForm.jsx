@@ -39,7 +39,10 @@ function StudentForm({ student, existingStudents = [], onClose, onSubmit }) {
         status: values.status,
       })
     } catch (error) {
-      setSubmitError(`Could not save the student: ${error.message}`)
+      const serverErrors = error.fieldErrors ?? {}
+      const fields = Object.keys(serverErrors)
+      if (fields.length > 0) setFieldErrors(serverErrors)
+      setSubmitError(fields.length === 1 ? '' : (error.message || 'Could not save the student.'))
       setSaving(false)
     }
   }

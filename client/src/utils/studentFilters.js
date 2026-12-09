@@ -13,3 +13,15 @@ export function filterStudents(students, search = '', status = ALL_STATUSES) {
     return matchesStatus && matchesSearch
   })
 }
+
+export function paginateStudents(students, page = 1, pageSize = 10) {
+  const total = students.length
+  const pages = total === 0 ? 0 : Math.ceil(total / pageSize)
+  const current = pages === 0 ? 1 : Math.min(Math.max(page, 1), pages)
+  const start = (current - 1) * pageSize
+
+  return {
+    data: students.slice(start, start + pageSize),
+    pagination: { page: current, pageSize, total, pages },
+  }
+}
