@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node --test test/*.test.js",
+    "test": "node --test",
     "seed": "node scripts/seedStudents.js",
     "dev": "nodemon src/server.js",
     "start": "node src/server.js"
