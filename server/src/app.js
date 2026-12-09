@@ -23,4 +23,11 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
+app.use((error, _req, res, _next) => {
+  if (error?.type === "entity.parse.failed") {
+    return res.status(400).json({ success: false, message: "Invalid JSON request body" });
+  }
+  return res.status(500).json({ success: false, message: "Internal server error" });
+});
+
 export default app;
