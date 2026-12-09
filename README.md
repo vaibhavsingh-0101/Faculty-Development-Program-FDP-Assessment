@@ -227,6 +227,14 @@ This endpoint confirms that the API is responding. Check backend logs for `Mongo
 curl -i http://localhost:5000/api/students
 ```
 
+The student-list endpoint supports combined name/email search, placement status, and pagination. For example:
+
+```text
+GET /api/students?q=aditi&status=Applied&page=1&pageSize=10
+```
+
+Successful responses contain the matching records in `data` and the page details in `pagination` (`page`, `pageSize`, `total`, and `pages`). Invalid query values return HTTP `400` with a JSON error.
+
 ### Troubleshooting
 
 - MongoDB service is not running: start it with the OS-specific service command in Section 7, then retry the connection check.

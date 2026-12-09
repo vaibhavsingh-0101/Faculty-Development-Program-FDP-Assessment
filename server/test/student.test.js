@@ -22,6 +22,7 @@ test('student schema requires the core fields and timestamps', async () => {
     assert.ok(error.errors.name)
     assert.ok(error.errors.email)
     assert.ok(error.errors.course)
+    assert.ok(error.errors.status)
     return true
   })
   assert.equal(Student.schema.options.timestamps, true)
@@ -39,6 +40,16 @@ test('student schema restricts placement status and declares unique normalized e
   assert.equal(Student.schema.path('email').options.unique, true)
 })
 
+test('student schema rejects malformed email values', async () => {
+  const student = new Student({
+    name: 'Aditi Sharma',
+    email: 'not-an-email',
+    course: 'B.Tech CSE',
+    status: 'Applied',
+  })
+  await assert.rejects(student.validate(), (error) => Boolean(error.errors.email))
+})
+
 test('duplicate email database errors map to HTTP 409', () => {
   assert.deepEqual(getStudentWriteError({ code: 11000 }, mongoose), {
     status: 409,
@@ -46,10 +57,19 @@ test('duplicate email database errors map to HTTP 409', () => {
   })
 })
 
-test('challenge 3: list query validates and applies search, status, and pagination', { todo: 'Candidate implementation' }, () => {
+test('list query validates and applies search, status, and pagination', () => {
   assert.deepEqual(buildStudentQuery({ q: 'aditi', status: 'Applied', page: '2', pageSize: '5' }), {
     filter: { status: 'Applied', search: 'aditi' },
     page: 2,
     pageSize: 5,
   })
+  assert.deepEqual(buildStudentQuery({ search: 'email', limit: '20' }), {
+    filter: { search: 'email' },
+    page: 1,
+    pageSize: 20,
+  })
+  assert.throws(() => buildStudentQuery({ page: '0' }), /positive integer/)
+  assert.throws(() => buildStudentQuery({ limit: '101' }), /must not exceed 100/)
+  assert.throws(() => buildStudentQuery({ status: 'Pending' }), /status.*invalid/i)
+  assert.throws(() => buildStudentQuery({ q: ['one', 'two'] }), /provided once/)
 })
