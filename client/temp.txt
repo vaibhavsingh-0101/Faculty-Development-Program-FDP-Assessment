@@ -1,0 +1,1174 @@
+## Step 2: Task 3 — API Filtering and Pagination (Backend)
+
+Currently, `server/src/utils/studentQuery.js` always returns `{ filter: {}, page: 1, pageSize: 10 }`, and `server/src/controllers/studentController.js` passes `filter` straight to `Student.find(filter)`.
+
+In `server/test/student.test.js`, `buildStudentQuery` is expected to return `{ filter: { status, search }, page, pageSize }`. Keep that exact return shape **and** export `toMongoStudentFilter(filter)` so `Student.find(...)` executes the MongoDB `$or` regex search on `name` and `email`.
+
+### File 2: `server/src/utils/studentQuery.js`
+
+Replace its contents with:
+
+```js
+export const ALLOWED_STATUSES = ["Applied", "Interview", "Offered", "Placed"];
+const DEFAULT_PAGE = 1;
+const DEFAULT_PAGE_SIZE = 10;
+const MAX_PAGE_SIZE = 100;
+
+export class QueryValidationError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "QueryValidationError";
+    this.status = 400;
+  }
+}
+
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function parsePositiveInt(rawValue, fieldName, fallback, max = Number.MAX_SAFE_INTEGER) {
+  if (rawValue === undefined || rawValue === "") {
+    return fallback;
+  }
+
+  if (Array.isArray(rawValue) || typeof rawValue !== "string" || !/^\d+$/.test(rawValue.trim())) {
+    throw new QueryValidationError(`${fieldName} must be a positive integer`);
+  }
+
+  const parsed = Number.parseInt(rawValue.trim(), 10);
+  if (parsed < 1 || parsed > max) {
+    const rangeNote = max < Number.MAX_SAFE_INTEGER ? ` between 1 and ${max}` : " greater than 0";
+    throw new QueryValidationError(`${fieldName} must be${rangeNote}`);
+  }
+
+  return parsed;
+}
+
+export function buildStudentQuery(query = {}) {
+  const rawSearch = query.q ?? query.search;
+  if (Array.isArray(rawSearch)) {
+    throw new QueryValidationError("Search query must be a single string");
+  }
+  const search = typeof rawSearch === "string" ? rawSearch.trim() : "";
+
+  const rawStatus = query.status;
+  if (Array.isArray(rawStatus)) {
+    throw new QueryValidationError("Status filter must be a single value");
+  }
+  const status = typeof rawStatus === "string" ? rawStatus.trim() : "";
+
+  if (status && status !== "All statuses" && !ALLOWED_STATUSES.includes(status)) {
+    throw new QueryValidationError(
+      `Invalid status filter. Allowed values: ${ALLOWED_STATUSES.join(", ")}`
+    );
+  }
+
+  const page = parsePositiveInt(query.page, "page", DEFAULT_PAGE);
+  const rawLimit = query.limit ?? query.pageSize;
+  const pageSize = parsePositiveInt(rawLimit, "limit", DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE);
+
+  const filter = {};
+  if (status && status !== "All statuses") {
+    filter.status = status;
+  }
+  if (search) {
+    filter.search = search;
+  }
+
+  return { filter, page, pageSize };
+}
+
+export function toMongoStudentFilter(filter = {}) {
+  const mongoFilter = {};
+
+  if (filter.status) {
+    mongoFilter.status = filter.status;
+  }
+
+  if (filter.search) {
+    const pattern = new RegExp(escapeRegex(filter.search), "i");
+    mongoFilter.$or = [{ name: pattern }, { email: pattern }];
+  }
+
+  return mongoFilter;
+}
+```
+
+**What this achieves:**
+- Supports both `q`/`search` and `limit`/`pageSize`.
+- Rejects invalid `status`, non-integer/zero/negative `page`, or out-of-range `limit`/`pageSize` (`1–100`) with HTTP `400`.
+- Escapes regex metacharacters so emails or symbols like `.` or `+` work safely in `$regex`.
+
+---
+
+## Step 3: Task 4 — Mongoose Validation & Data Integrity (Backend)
+
+Currently:
+- `server/src/models/Student.js` lacks email format validation and clean validation messages.
+- `server/src/controllers/studentController.js` does not validate `req.params.id`, does not pass `{ runValidators: true }` on `findByIdAndUpdate`, and passes raw `req.body`.
+- `server/src/utils/studentErrors.js` does not handle `CastError` (malformed ObjectId) and returns raw Mongoose validation error prefixes.
+
+### File 3: `server/src/models/Student.js`
+
+Replace its contents with:
+
+```js
+import mongoose from "mongoose";
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const studentSchema = new mongoose.Schema(
+  {
+    name: {
+      type: String,
+      required: [true, "Student name is required"],
+      trim: true,
+    },
+    email: {
+      type: String,
+      required: [true, "Email address is required"],
+      unique: true,
+      lowercase: true,
+      trim: true,
+      match: [EMAIL_PATTERN, "Please enter a valid email address"],
+    },
+    course: {
+      type: String,
+      required: [true, "Course is required"],
+      trim: true,
+    },
+    status: {
+      type: String,
+      enum: {
+        values: ["Applied", "Interview", "Offered", "Placed"],
+        message: "Placement status must be Applied, Interview, Offered, or Placed",
+      },
+      default: "Applied",
+      required: [true, "Placement status is required"],
+    },
+  },
+  { timestamps: true }
+);
+
+const Student = mongoose.model("Student", studentSchema);
+
+export default Student;
+```
+
+### File 4: `server/src/utils/studentErrors.js`
+
+Replace its contents with:
+
+```js
+export function getStudentWriteError(error, mongoose) {
+  if (error?.code === 11000) {
+    return { status: 409, message: "A student with this email already exists" };
+  }
+
+  if (error instanceof mongoose.Error.CastError) {
+    return { status: 400, message: "Invalid student ID format" };
+  }
+
+  if (error instanceof mongoose.Error.ValidationError) {
+    const messages = Object.values(error.errors).map((err) => err.message);
+    return {
+      status: 400,
+      message: messages.length > 0 ? messages.join(". ") : "Invalid student data",
+    };
+  }
+
+  return { status: 500, message: "Unable to save student" };
+}
+```
+
+### File 5: `server/src/controllers/studentController.js`
+
+Replace its contents with:
+
+```js
+import mongoose from "mongoose";
+import Student from "../models/Student.js";
+import {
+  buildStudentQuery,
+  QueryValidationError,
+  toMongoStudentFilter,
+} from "../utils/studentQuery.js";
+import { getStudentWriteError } from "../utils/studentErrors.js";
+
+const ALLOWED_FIELDS = ["name", "email", "course", "status"];
+
+function pickStudentFields(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return null;
+  }
+
+  const payload = {};
+  for (const field of ALLOWED_FIELDS) {
+    if (body[field] !== undefined) {
+      payload[field] = body[field];
+    }
+  }
+  return payload;
+}
+
+function sendWriteError(error, res) {
+  const result = getStudentWriteError(error, mongoose);
+  return res.status(result.status).json({ success: false, message: result.message });
+}
+
+export async function listStudents(req, res) {
+  try {
+    const { filter, page, pageSize } = buildStudentQuery(req.query);
+    const mongoFilter = toMongoStudentFilter(filter);
+
+    const [students, total] = await Promise.all([
+      Student.find(mongoFilter)
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * pageSize)
+        .limit(pageSize),
+      Student.countDocuments(mongoFilter),
+    ]);
+
+    return res.status(200).json({
+      success: true,
+      data: students,
+      pagination: {
+        page,
+        pageSize,
+        total,
+        pages: Math.ceil(total / pageSize),
+      },
+    });
+  } catch (error) {
+    if (error instanceof QueryValidationError) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
+    return res.status(500).json({ success: false, message: "Unable to load students" });
+  }
+}
+
+export async function createStudent(req, res) {
+  try {
+    const payload = pickStudentFields(req.body);
+    if (!payload) {
+      return res.status(400).json({ success: false, message: "Invalid request payload" });
+    }
+
+    const student = await Student.create(payload);
+    return res.status(201).json({ success: true, data: student });
+  } catch (error) {
+    return sendWriteError(error, res);
+  }
+}
+
+export async function updateStudent(req, res) {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: "Invalid student ID format" });
+    }
+
+    const updates = pickStudentFields(req.body);
+    if (!updates || Object.keys(updates).length === 0) {
+      return res.status(400).json({ success: false, message: "No valid student fields provided" });
+    }
+
+    const student = await Student.findByIdAndUpdate(req.params.id, updates, {
+      new: true,
+      runValidators: true,
+    });
+
+    if (!student) {
+      return res.status(404).json({ success: false, message: "Student not found" });
+    }
+
+    return res.status(200).json({ success: true, data: student });
+  } catch (error) {
+    return sendWriteError(error, res);
+  }
+}
+```
+
+### File 6: `server/src/app.js`
+
+Replace its contents with (adds clean JSON parse error and 404/500 middleware without leaking stack traces):
+
+```js
+import express from "express";
+import cors from "cors";
+import helmet from "helmet";
+import studentRoutes from "./routes/studentRoutes.js";
+
+const app = express();
+
+app.use(helmet());
+
+app.use(
+  cors({
+    origin: process.env.CLIENT_URL,
+  })
+);
+
+app.use(express.json());
+app.use("/api/students", studentRoutes);
+
+app.get("/api/health", (_req, res) => {
+  res.status(200).json({
+    success: true,
+    message: "MERN FDP API is running",
+  });
+});
+
+app.use((_req, res) => {
+  res.status(404).json({ success: false, message: "Route not found" });
+});
+
+app.use((error, _req, res, _next) => {
+  if (error?.type === "entity.parse.failed" || error instanceof SyntaxError) {
+    return res.status(400).json({ success: false, message: "Invalid JSON payload" });
+  }
+  return res.status(500).json({ success: false, message: "Internal server error" });
+});
+
+export default app;
+```
+
+---
+
+## Step 4: Task 2 — Form Validation and Editing (Frontend)
+
+Currently:
+- `client/src/utils/studentValidation.js` doesn't validate email format, `status`, duplicate emails, or return field-specific errors.
+- `client/src/components/StudentForm.jsx` shows only one generic error, doesn't block repeated submissions while saving, and doesn't display per-field errors.
+- `client/src/services/studentService.js` lacks `updateStudent`.
+
+### File 7: `client/src/utils/studentValidation.js`
+
+Replace its contents with:
+
+```js
+export const VALID_STATUSES = ['Applied', 'Interview', 'Offered', 'Placed']
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+export function validateStudentFields(student, existingStudents = [], currentStudentId = null) {
+  const errors = {}
+  const name = (student?.name ?? '').trim()
+  const email = (student?.email ?? '').trim().toLowerCase()
+  const course = (student?.course ?? '').trim()
+  const status = (student?.status ?? '').trim()
+
+  if (!name) {
+    errors.name = 'Student name is required.'
+  }
+
+  if (!email) {
+    errors.email = 'Email address is required.'
+  } else if (!EMAIL_PATTERN.test(email)) {
+    errors.email = 'Enter a valid email address.'
+  } else if (
+    Array.isArray(existingStudents) &&
+    existingStudents.some(
+      (record) =>
+        (record.email ?? '').trim().toLowerCase() === email &&
+        record._id !== currentStudentId
+    )
+  ) {
+    errors.email = 'A student with this email already exists.'
+  }
+
+  if (!course) {
+    errors.course = 'Course is required.'
+  }
+
+  if (!status) {
+    errors.status = 'Placement status is required.'
+  } else if (!VALID_STATUSES.includes(status)) {
+    errors.status = 'Select a valid placement status.'
+  }
+
+  return errors
+}
+
+export function validateStudent(student, existingStudents = [], currentStudentId = null) {
+  const candidate = {
+    ...student,
+    status: student?.status === undefined ? 'Applied' : student.status,
+  }
+  const errors = validateStudentFields(candidate, existingStudents, currentStudentId)
+  const firstError = errors.name || errors.email || errors.course || errors.status || ''
+  return firstError
+}
+```
+
+### File 8: `client/src/components/StudentForm.jsx`
+
+Replace its contents with:
+
+```jsx
+import { useState } from 'react'
+import { VALID_STATUSES, validateStudentFields } from '../utils/studentValidation.js'
+
+function StudentForm({ student, existingStudents = [], onClose, onSubmit }) {
+  const [values, setValues] = useState({
+    name: student?.name ?? '',
+    email: student?.email ?? '',
+    course: student?.course ?? '',
+    status: student?.status ?? 'Applied',
+  })
+  const [fieldErrors, setFieldErrors] = useState({})
+  const [submitError, setSubmitError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+
+  function updateField(event) {
+    const { name, value } = event.target
+    setValues((current) => ({ ...current, [name]: value }))
+    setFieldErrors((current) => {
+      if (!current[name]) return current
+      const next = { ...current }
+      delete next[name]
+      return next
+    })
+    setSubmitError('')
+  }
+
+  async function handleSubmit(event) {
+    event.preventDefault()
+    if (submitting) return
+
+    const errors = validateStudentFields(values, existingStudents, student?._id ?? null)
+    if (Object.keys(errors).length > 0) {
+      setFieldErrors(errors)
+      return
+    }
+
+    const cleanedValues = {
+      name: values.name.trim(),
+      email: values.email.trim().toLowerCase(),
+      course: values.course.trim(),
+      status: values.status,
+    }
+
+    setSubmitting(true)
+    setSubmitError('')
+
+    try {
+      await onSubmit(cleanedValues)
+    } catch (error) {
+      setSubmitError(error.message || 'Unable to save student.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <div
+      className="modal-backdrop"
+      role="presentation"
+      onMouseDown={(event) => {
+        if (!submitting && event.target === event.currentTarget) {
+          onClose()
+        }
+      }}
+    >
+      <section className="student-modal" role="dialog" aria-modal="true" aria-labelledby="student-form-title">
+        <div className="modal-heading">
+          <div>
+            <p className="eyebrow">STUDENT DIRECTORY</p>
+            <h2 id="student-form-title">{student ? 'Edit student' : 'Add student'}</h2>
+          </div>
+          <button
+            className="modal-close"
+            type="button"
+            aria-label="Close form"
+            disabled={submitting}
+            onClick={onClose}
+          >
+            ×
+          </button>
+        </div>
+
+        <form className="student-form" onSubmit={handleSubmit} noValidate>
+          <label className="form-field">
+            Student name
+            <input
+              name="name"
+              value={values.name}
+              onChange={updateField}
+              aria-invalid={Boolean(fieldErrors.name)}
+              aria-describedby={fieldErrors.name ? 'name-error' : undefined}
+              autoFocus
+            />
+            {fieldErrors.name && (
+              <span className="field-error" id="name-error" role="alert">
+                {fieldErrors.name}
+              </span>
+            )}
+          </label>
+
+          <label className="form-field">
+            Email address
+            <input
+              name="email"
+              type="email"
+              value={values.email}
+              onChange={updateField}
+              aria-invalid={Boolean(fieldErrors.email)}
+              aria-describedby={fieldErrors.email ? 'email-error' : undefined}
+            />
+            {fieldErrors.email && (
+              <span className="field-error" id="email-error" role="alert">
+                {fieldErrors.email}
+              </span>
+            )}
+          </label>
+
+          <label className="form-field">
+            Course
+            <input
+              name="course"
+              value={values.course}
+              onChange={updateField}
+              placeholder="e.g. B.Tech CSE"
+              aria-invalid={Boolean(fieldErrors.course)}
+              aria-describedby={fieldErrors.course ? 'course-error' : undefined}
+            />
+            {fieldErrors.course && (
+              <span className="field-error" id="course-error" role="alert">
+                {fieldErrors.course}
+              </span>
+            )}
+          </label>
+
+          <label className="form-field">
+            Placement status
+            <select
+              name="status"
+              value={values.status}
+              onChange={updateField}
+              aria-invalid={Boolean(fieldErrors.status)}
+              aria-describedby={fieldErrors.status ? 'status-error' : undefined}
+            >
+              <option value="">Select status</option>
+              {VALID_STATUSES.map((statusOption) => (
+                <option key={statusOption} value={statusOption}>
+                  {statusOption}
+                </option>
+              ))}
+            </select>
+            {fieldErrors.status && (
+              <span className="field-error" id="status-error" role="alert">
+                {fieldErrors.status}
+              </span>
+            )}
+          </label>
+
+          {submitError && (
+            <p className="form-error" role="alert">
+              {submitError}
+            </p>
+          )}
+
+          <div className="form-actions">
+            <button className="cancel-button" type="button" disabled={submitting} onClick={onClose}>
+              Cancel
+            </button>
+            <button className="primary-button" type="submit" disabled={submitting}>
+              {submitting ? 'Saving…' : student ? 'Save changes' : 'Add student'}
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>
+  )
+}
+
+export default StudentForm
+```
+
+---
+
+## Step 5: Task 5 — API Integration, Pagination, and Async UI Behavior (Frontend)
+
+Currently:
+- `client/src/services/studentService.js` does not pass query params, `AbortSignal`, or support `updateStudent`.
+- `client/src/App.jsx` does not refetch on search/filter/page changes, does not abort stale requests, always creates instead of updating on edit, and has no pagination controls.
+
+### File 9: `client/src/services/studentService.js`
+
+Replace its contents with:
+
+```js
+const apiBaseUrl = import.meta.env?.VITE_API_BASE_URL || 'http://localhost:5000/api'
+
+async function request(path, options = {}) {
+  const response = await fetch(`${apiBaseUrl}${path}`, {
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  })
+  const payload = await response.json().catch(() => ({}))
+
+  if (!response.ok || payload.success === false) {
+    throw new Error(payload.message || `Request failed with status ${response.status}`)
+  }
+
+  return payload
+}
+
+export async function fetchStudents(params = {}, options = {}) {
+  const searchParams = new URLSearchParams()
+
+  if (params.q) searchParams.set('q', params.q)
+  if (params.status) searchParams.set('status', params.status)
+  if (params.page) searchParams.set('page', String(params.page))
+  if (params.pageSize) searchParams.set('pageSize', String(params.pageSize))
+
+  const queryString = searchParams.toString()
+  const path = queryString ? `/students?${queryString}` : '/students'
+  const payload = await request(path, { signal: options.signal })
+
+  return {
+    students: Array.isArray(payload.data) ? payload.data : [],
+    pagination: payload.pagination ?? { page: 1, pageSize: 10, total: 0, pages: 0 },
+  }
+}
+
+export async function createStudent(student) {
+  const payload = await request('/students', {
+    method: 'POST',
+    body: JSON.stringify(student),
+  })
+  return payload.data
+}
+
+export async function updateStudent(id, student) {
+  const payload = await request(`/students/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: JSON.stringify(student),
+  })
+  return payload.data
+}
+```
+
+### File 10: `client/src/App.jsx`
+
+Replace its contents with:
+
+```jsx
+import { useEffect, useState } from 'react'
+import StudentForm from './components/StudentForm.jsx'
+import StudentTable from './components/StudentTable.jsx'
+import { sampleStudents } from './data/sampleStudents.js'
+import { createStudent, fetchStudents, updateStudent } from './services/studentService.js'
+import { filterStudents } from './utils/studentFilters.js'
+import './App.css'
+
+const PAGE_SIZE = 10
+
+function App() {
+  const [apiStudents, setApiStudents] = useState([])
+  const [pagination, setPagination] = useState({ page: 1, pageSize: PAGE_SIZE, total: 0, pages: 0 })
+  const [previewStudents, setPreviewStudents] = useState(sampleStudents)
+  const [query, setQuery] = useState('')
+  const [statusFilter, setStatusFilter] = useState('All statuses')
+  const [page, setPage] = useState(1)
+  const [source, setSource] = useState('api')
+  const [refreshKey, setRefreshKey] = useState(0)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [formOpen, setFormOpen] = useState(false)
+  const [editingStudent, setEditingStudent] = useState(null)
+
+  useEffect(() => {
+    if (source !== 'api') return
+
+    const controller = new AbortController()
+    const delay = query.trim() ? 250 : 0
+
+    const timer = setTimeout(() => {
+      setLoading(true)
+      setError('')
+
+      fetchStudents(
+        {
+          q: query.trim(),
+          status: statusFilter === 'All statuses' ? '' : statusFilter,
+          page,
+          pageSize: PAGE_SIZE,
+        },
+        { signal: controller.signal }
+      )
+        .then(({ students: records, pagination: pageMeta }) => {
+          setApiStudents(records)
+          setPagination(pageMeta)
+        })
+        .catch((requestError) => {
+          if (requestError.name === 'AbortError' || controller.signal.aborted) return
+          setError(requestError.message || 'Unable to load student records.')
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) {
+            setLoading(false)
+          }
+        })
+    }, delay)
+
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [source, query, statusFilter, page, refreshKey])
+
+  const isPreview = source === 'preview'
+  const students = isPreview ? previewStudents : apiStudents
+  const visibleStudents = isPreview ? filterStudents(previewStudents, query, statusFilter) : apiStudents
+  const totalCount = isPreview ? previewStudents.length : pagination.total
+  const displayedCount = isPreview ? visibleStudents.length : pagination.total
+  const placedCount = students.filter((student) => student.status === 'Placed').length
+  const offeredCount = students.filter((student) => student.status === 'Offered').length
+  const hasFilters = Boolean(query.trim() || statusFilter !== 'All statuses')
+
+  function handleQueryChange(nextQuery) {
+    setQuery(nextQuery)
+    setPage(1)
+  }
+
+  function handleStatusChange(nextStatus) {
+    setStatusFilter(nextStatus)
+    setPage(1)
+  }
+
+  function clearFilters() {
+    setQuery('')
+    setStatusFilter('All statuses')
+    setPage(1)
+  }
+
+  function openCreateForm() {
+    setEditingStudent(null)
+    setFormOpen(true)
+    setNotice('')
+  }
+
+  function openEditForm(student) {
+    setEditingStudent(student)
+    setFormOpen(true)
+    setNotice('')
+  }
+
+  function selectSource(nextSource) {
+    if (nextSource === source) return
+    setSource(nextSource)
+    setPage(1)
+    setError('')
+    setNotice('')
+    setLoading(nextSource === 'api')
+  }
+
+  function retryLoading() {
+    if (loading) return
+    setError('')
+    setLoading(true)
+    setRefreshKey((key) => key + 1)
+  }
+
+  async function handleSave(values) {
+    const isEditing = Boolean(editingStudent)
+
+    if (isPreview) {
+      if (isEditing) {
+        setPreviewStudents((current) =>
+          current.map((item) => (item._id === editingStudent._id ? { ...item, ...values } : item))
+        )
+      } else {
+        setPreviewStudents((current) => [{ ...values, _id: crypto.randomUUID() }, ...current])
+      }
+    } else if (isEditing) {
+      await updateStudent(editingStudent._id, values)
+      setRefreshKey((key) => key + 1)
+    } else {
+      await createStudent(values)
+      setPage(1)
+      setRefreshKey((key) => key + 1)
+    }
+
+    setFormOpen(false)
+    setEditingStudent(null)
+    setNotice(isEditing ? `Updated ${values.name}.` : `Added ${values.name}.`)
+  }
+
+  return (
+    <main className="app-shell">
+      <header className="topbar">
+        <a className="brand" href="#main" aria-label="Campus records home">
+          <span className="brand-mark" aria-hidden="true">CR</span>
+          <span>Campus records</span>
+        </a>
+        <div className="topbar-meta">
+          <span className="term-label">PLACEMENT CELL <i /></span>
+          <span className="term-name">2025–26</span>
+        </div>
+      </header>
+
+      <section className="page-content" id="main">
+        <div className="page-heading">
+          <div>
+            <p className="eyebrow">STUDENT OUTCOMES / OVERVIEW</p>
+            <h1>Campus placement records</h1>
+            <p className="heading-copy">A clear view of every student's next step.</p>
+          </div>
+          <button className="primary-button" type="button" onClick={openCreateForm}>
+            <span aria-hidden="true">+</span> Add student
+          </button>
+        </div>
+
+        <section className="summary-grid" aria-label="Placement summary">
+          <article className="summary-item summary-total">
+            <span className="summary-label">TOTAL STUDENTS</span>
+            <strong>{totalCount}</strong>
+            <span className="summary-foot">{isPreview ? 'In sample preview' : 'Matching API records'}</span>
+          </article>
+          <article className="summary-item">
+            <span className="summary-label">PLACED</span>
+            <strong>{placedCount}</strong>
+            <span className="summary-foot">Offer accepted (this view)</span>
+          </article>
+          <article className="summary-item">
+            <span className="summary-label">OFFERS</span>
+            <strong>{offeredCount}</strong>
+            <span className="summary-foot">Awaiting decision (this view)</span>
+          </article>
+          <article className="summary-aside">
+            <span className="aside-symbol" aria-hidden="true">↗</span>
+            <span>Spring placement<br />cycle</span>
+            <small>RECORDS UPDATED AS THEY PROGRESS</small>
+          </article>
+        </section>
+
+        <section className="records-section" aria-labelledby="records-title">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">DIRECTORY</p>
+              <h2 id="records-title">Student records <span>{totalCount}</span></h2>
+            </div>
+            <div className="source-switch" aria-label="Records source">
+              <button
+                type="button"
+                className={source === 'api' ? 'selected' : ''}
+                aria-pressed={source === 'api'}
+                onClick={() => selectSource('api')}
+              >API data</button>
+              <button
+                type="button"
+                className={source === 'preview' ? 'selected' : ''}
+                aria-pressed={source === 'preview'}
+                onClick={() => selectSource('preview')}
+              >Sample preview</button>
+            </div>
+          </div>
+
+          {notice && <p className="notice-message" role="status">{notice}</p>}
+
+          <div className="table-toolbar">
+            <label className="search-field">
+              <span className="search-icon" aria-hidden="true">⌕</span>
+              <span className="sr-only">Search students by name or email</span>
+              <input
+                type="search"
+                value={query}
+                placeholder="Search name or email"
+                onChange={(event) => handleQueryChange(event.target.value)}
+              />
+              {query && (
+                <button type="button" aria-label="Clear search" onClick={() => handleQueryChange('')}>
+                  ×
+                </button>
+              )}
+            </label>
+            <label className="filter-field">
+              <span className="sr-only">Filter by placement status</span>
+              <select value={statusFilter} onChange={(event) => handleStatusChange(event.target.value)}>
+                <option>All statuses</option>
+                <option>Applied</option>
+                <option>Interview</option>
+                <option>Offered</option>
+                <option>Placed</option>
+              </select>
+            </label>
+            {hasFilters && (
+              <button className="text-button clear-filters" type="button" onClick={clearFilters}>
+                Clear filters
+              </button>
+            )}
+            <span className="record-count">{displayedCount} RECORDS</span>
+          </div>
+
+          {error && (
+            <div className="state-panel error-panel" role="alert">
+              <strong>Records could not be loaded</strong>
+              <p>{error}</p>
+              <button className="secondary-button" type="button" onClick={retryLoading}>Try again</button>
+            </div>
+          )}
+          {!error && loading && <div className="state-panel" role="status">Loading student records…</div>}
+          {!error && !loading && (
+            <StudentTable
+              students={visibleStudents}
+              hasFilters={hasFilters}
+              onEdit={openEditForm}
+            />
+          )}
+
+          {!isPreview && !error && !loading && pagination.pages > 1 && (
+            <div className="pagination-bar" role="navigation" aria-label="Student records pagination">
+              <button
+                className="cancel-button"
+                type="button"
+                disabled={page <= 1}
+                onClick={() => setPage((current) => Math.max(1, current - 1))}
+              >
+                Previous
+              </button>
+              <span className="pagination-info">
+                Page {pagination.page} of {pagination.pages}
+              </span>
+              <button
+                className="cancel-button"
+                type="button"
+                disabled={page >= pagination.pages}
+                onClick={() => setPage((current) => Math.min(pagination.pages, current + 1))}
+              >
+                Next
+              </button>
+            </div>
+          )}
+
+          <div className="table-footer">
+            <span>PLACEMENT OFFICE <i /></span>
+            <span>{isPreview ? 'SAMPLE DATA' : 'LIVE RECORDS'}</span>
+          </div>
+        </section>
+      </section>
+
+      <footer className="page-footer">
+        <span>Campus placement office</span>
+        <span>INTERNAL RECORDS · {new Date().getFullYear()}</span>
+      </footer>
+
+      {formOpen && (
+        <StudentForm
+          key={editingStudent?._id ?? 'new'}
+          student={editingStudent}
+          existingStudents={isPreview ? previewStudents : apiStudents}
+          onClose={() => { setFormOpen(false); setEditingStudent(null) }}
+          onSubmit={handleSave}
+        />
+      )}
+    </main>
+  )
+}
+
+export default App
+```
+
+### File 11: `client/src/App.css`
+
+Append these styles at the bottom of `client/src/App.css`:
+
+```css
+.field-error { color: #a34538; font-size: 11px; font-weight: 500; }
+.form-field input[aria-invalid='true'],
+.form-field select[aria-invalid='true'] { border-color: #c96456; }
+button:disabled { opacity: 0.55; cursor: not-allowed; }
+.pagination-bar { display: flex; justify-content: flex-end; align-items: center; gap: 12px; padding: 12px 24px; border-top: 1px solid var(--line); background: #fafcfb; }
+.pagination-info { color: #53615b; font-size: 12px; font-weight: 600; }
+```
+
+---
+
+## Step 6: Update Unit Tests
+
+### File 12: `client/test/student.test.js`
+
+Replace its contents with:
+
+```js
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { sampleStudents } from '../src/data/sampleStudents.js'
+import { validateStudent, validateStudentFields } from '../src/utils/studentValidation.js'
+import { filterStudents } from '../src/utils/studentFilters.js'
+import { createStudent, fetchStudents, updateStudent } from '../src/services/studentService.js'
+
+test('sample preview contains the five fictional placement records', () => {
+  assert.equal(sampleStudents.length, 5)
+  assert.deepEqual(sampleStudents.map(({ name }) => name), [
+    'Aditi Sharma', 'Rahul Verma', 'Neha Singh', 'Arjun Mehta', 'Priya Gupta',
+  ])
+})
+
+test('form validation rejects missing required fields', () => {
+  assert.match(validateStudent({ name: '', email: 'a@example.edu', course: 'BCA' }), /required/i)
+  assert.equal(validateStudent({ name: 'Aditi Sharma', email: 'a@example.edu', course: 'BCA' }), '')
+})
+
+test('challenge 1: search and status filtering work together', () => {
+  assert.deepEqual(filterStudents(sampleStudents, 'SHARMA', 'Applied'), [sampleStudents[0]])
+  assert.deepEqual(filterStudents(sampleStudents, 'rahul.verma@', 'Interview'), [sampleStudents[1]])
+  assert.equal(filterStudents(sampleStudents, 'nonexistent', 'All statuses').length, 0)
+})
+
+test('challenge 2: malformed, invalid status, and duplicate email values are rejected', () => {
+  assert.match(validateStudent({ name: 'Aditi', email: 'not-an-email', course: 'BCA' }), /email/i)
+  assert.match(
+    validateStudent({ name: 'Aditi', email: 'ADITI.SHARMA@EXAMPLE.EDU', course: 'BCA' }, sampleStudents),
+    /already exists/i
+  )
+  assert.equal(
+    validateStudent({ name: 'Aditi', email: 'aditi.sharma@example.edu', course: 'BCA' }, sampleStudents, 'sample-1'),
+    ''
+  )
+
+  const fields = validateStudentFields({ name: '', email: 'bad', course: '', status: '' })
+  assert.ok(fields.name)
+  assert.ok(fields.email)
+  assert.ok(fields.course)
+  assert.ok(fields.status)
+})
+
+test('student service handles success and failed responses properly', async () => {
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async () => new Response(JSON.stringify({ success: false, message: 'Database unavailable' }), {
+    status: 503,
+    headers: { 'Content-Type': 'application/json' },
+  })
+
+  try {
+    await assert.rejects(fetchStudents(), /Database unavailable/)
+    await assert.rejects(createStudent({ name: 'Aditi' }), /Database unavailable/)
+    await assert.rejects(updateStudent('123', { name: 'Aditi' }), /Database unavailable/)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+```
+
+### File 13: `server/test/student.test.js`
+
+Replace its contents with:
+
+```js
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import mongoose from 'mongoose'
+import Student from '../src/models/Student.js'
+import { buildStudentQuery, QueryValidationError, toMongoStudentFilter } from '../src/utils/studentQuery.js'
+import { getStudentWriteError } from '../src/utils/studentErrors.js'
+import { assessmentStudents } from '../src/data/assessmentStudents.js'
+
+test('assessment seed records are unique and valid for the Student schema', async () => {
+  const normalizedEmails = assessmentStudents.map(({ email }) => email.trim().toLowerCase())
+  assert.equal(assessmentStudents.length, 25)
+  assert.equal(new Set(normalizedEmails).size, assessmentStudents.length)
+
+  for (const record of assessmentStudents) {
+    await new Student(record).validate()
+  }
+})
+
+test('student schema requires the core fields and timestamps', async () => {
+  const student = new Student({})
+  await assert.rejects(student.validate(), (error) => {
+    assert.ok(error.errors.name)
+    assert.ok(error.errors.email)
+    assert.ok(error.errors.course)
+    return true
+  })
+  assert.equal(Student.schema.options.timestamps, true)
+})
+
+test('student schema restricts placement status, validates email, and declares unique normalized email', async () => {
+  const invalidStatus = new Student({
+    name: 'Aditi Sharma',
+    email: ' ADITI@EXAMPLE.EDU ',
+    course: 'B.Tech CSE',
+    status: 'Pending',
+  })
+  await assert.rejects(invalidStatus.validate(), (error) => Boolean(error.errors.status))
+  assert.equal(invalidStatus.email, 'aditi@example.edu')
+  assert.equal(Student.schema.path('email').options.unique, true)
+
+  const invalidEmail = new Student({
+    name: 'Aditi Sharma',
+    email: 'not-an-email',
+    course: 'B.Tech CSE',
+    status: 'Applied',
+  })
+  await assert.rejects(invalidEmail.validate(), (error) => Boolean(error.errors.email))
+})
+
+test('duplicate email and cast errors map to HTTP 409 and 400', () => {
+  assert.deepEqual(getStudentWriteError({ code: 11000 }, mongoose), {
+    status: 409,
+    message: 'A student with this email already exists',
+  })
+
+  const castError = new mongoose.Error.CastError('ObjectId', 'bad-id', '_id')
+  assert.equal(getStudentWriteError(castError, mongoose).status, 400)
+})
+
+test('challenge 3: list query validates and applies search, status, and pagination', () => {
+  assert.deepEqual(buildStudentQuery({ q: 'aditi', status: 'Applied', page: '2', pageSize: '5' }), {
+    filter: { status: 'Applied', search: 'aditi' },
+    page: 2,
+    pageSize: 5,
+  })
+
+  const mongoFilter = toMongoStudentFilter({ status: 'Applied', search: 'aditi' })
+  assert.equal(mongoFilter.status, 'Applied')
+  assert.equal(mongoFilter.$or.length, 2)
+
+  assert.throws(() => buildStudentQuery({ status: 'Unknown' }), QueryValidationError)
+  assert.throws(() => buildStudentQuery({ page: '0' }), QueryValidationError)
+  assert.throws(() => buildStudentQuery({ limit: 'abc' }), QueryValidationError)
+})
+```
+
+---
+
+## Step 7: Verify & Submit
+
+1. **Run automated checks** from the repository root:
+   ```powershell
+   npm test
+   npm run lint --prefix client
+   npm run build
+   ```
+
+2. **Test the backend endpoints directly** (while `npm run dev` is running):
+   ```powershell
+   curl.exe -i http://localhost:5000/api/health
+   curl.exe -i "http://localhost:5000/api/students?q=a&status=Applied&page=1&limit=5"
+   curl.exe -i "http://localhost:5000/api/students?status=Invalid"
+   curl.exe -i "http://localhost:5000/api/students?page=0"
+   curl.exe -i -X PUT http://localhost:5000/api/students/invalid-id -H "Content-Type: application/json" -d "{\"status\":\"Placed\"}"
+   curl.exe -i -X PUT http://localhost:5000/api/students/000000000000000000000000 -H "Content-Type: application/json" -d "{\"status\":\"Placed\"}"
+   ```
+
+3. **Test the UI in your browser** (`http://localhost:5173`):
+   - **API data mode**: search by name/email, filter by status, combine both, paginate across pages, clear filters, edit an existing student, create a new student, test empty/malformed inputs, and test duplicate email `409` handling.
+   - Stop the backend temporarily, click **Try again** to confirm error state & retry recovery (and verify Sample preview data never silently replaces failed API calls).
+   - **Sample preview mode**: verify search, filter, add, and edit work independently.
+
+4. **Commit, push, and open your Pull Request**:
+   ```powershell
+   git status
+   git diff
+   # Confirm server/.env and client/.env.local do NOT appear in git status!
+   git add .
+   git commit -m "feat: complete MERN FDP assessment"
+   git push -u origin submission/<your-github-username>
+   ```
+   Open a PR on GitHub targeting `main` with title: `FDP MERN Assessment - <Your Full Name>`, summarizing what you implemented and tests run.
