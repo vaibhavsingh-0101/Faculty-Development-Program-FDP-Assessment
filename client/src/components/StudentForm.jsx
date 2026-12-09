@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { validateStudentFields } from '../utils/studentValidation.js'
 
 const statuses = ['Applied', 'Interview', 'Offered', 'Placed']
@@ -13,6 +13,7 @@ function StudentForm({ student, existingStudents = [], onClose, onSubmit }) {
   const [errors, setErrors] = useState({})
   const [submitError, setSubmitError] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const submissionInProgress = useRef(false)
 
   function updateField(event) {
     setValues((current) => ({ ...current, [event.target.name]: event.target.value }))
@@ -22,6 +23,8 @@ function StudentForm({ student, existingStudents = [], onClose, onSubmit }) {
 
   async function handleSubmit(event) {
     event.preventDefault()
+    if (submissionInProgress.current) return
+
     const validationErrors = validateStudentFields(
       values,
       existingStudents,
@@ -32,12 +35,14 @@ function StudentForm({ student, existingStudents = [], onClose, onSubmit }) {
       return
     }
 
+    submissionInProgress.current = true
     setSubmitting(true)
     try {
       await onSubmit(values)
     } catch (submitError) {
       setSubmitError(submitError.message)
     } finally {
+      submissionInProgress.current = false
       setSubmitting(false)
     }
   }

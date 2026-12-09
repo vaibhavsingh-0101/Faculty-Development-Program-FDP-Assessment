@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import StudentForm from './components/StudentForm.jsx'
 import StudentTable from './components/StudentTable.jsx'
 import { sampleStudents } from './data/sampleStudents.js'
@@ -18,15 +18,29 @@ function App() {
   const [notice, setNotice] = useState('')
   const [formOpen, setFormOpen] = useState(false)
   const [editingStudent, setEditingStudent] = useState(null)
-  const students = source === 'preview' ? previewStudents : apiStudents
+  const apiRequestId = useRef(0)
+  const isPreviewMode = source === 'preview'
+  const students = isPreviewMode ? previewStudents : apiStudents
 
   useEffect(() => {
     if (source !== 'api') return
 
-    fetchStudents()
-      .then((records) => setApiStudents(records))
-      .catch((requestError) => setError(requestError.message))
-      .finally(() => setLoading(false))
+    const requestId = ++apiRequestId.current
+    const controller = new AbortController()
+
+    fetchStudents(controller.signal)
+      .then((records) => {
+        if (requestId === apiRequestId.current) setApiStudents(records)
+      })
+      .catch((requestError) => {
+        if (requestError.name === 'AbortError') return
+        if (requestId === apiRequestId.current) setError(requestError.message)
+      })
+      .finally(() => {
+        if (requestId === apiRequestId.current) setLoading(false)
+      })
+
+    return () => controller.abort()
   }, [source, refreshKey])
 
   const visibleStudents = filterStudents(students, query, statusFilter)
@@ -46,9 +60,11 @@ function App() {
   }
 
   function selectSource(nextSource) {
+    apiRequestId.current += 1
     setSource(nextSource)
     setError('')
     setLoading(nextSource === 'api')
+    if (nextSource === 'api') setRefreshKey((key) => key + 1)
   }
 
   function retryLoading() {

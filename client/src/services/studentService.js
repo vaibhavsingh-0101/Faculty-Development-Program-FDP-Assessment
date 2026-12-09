@@ -1,6 +1,6 @@
 const apiBaseUrl = import.meta.env?.VITE_API_BASE_URL || 'http://localhost:5000/api'
 
-async function request(path, options) {
+async function request(path, options = {}) {
   const response = await fetch(`${apiBaseUrl}${path}`, {
     headers: { 'Content-Type': 'application/json' },
     ...options,
@@ -14,8 +14,8 @@ async function request(path, options) {
   return payload.data
 }
 
-export async function fetchStudents() {
-  return request('/students')
+export async function fetchStudents(signal) {
+  return request('/students', { signal })
 }
 
 export async function createStudent(student) {

@@ -55,3 +55,25 @@ test('student service reports failed responses instead of returning success data
     globalThis.fetch = originalFetch
   }
 })
+
+test('student service passes an AbortSignal when loading records', async () => {
+  const originalFetch = globalThis.fetch
+  const controller = new AbortController()
+  let receivedSignal
+
+  globalThis.fetch = async (_url, options) => {
+    receivedSignal = options.signal
+    return new Response(JSON.stringify({ success: true, data: sampleStudents }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })
+  }
+
+  try {
+    const records = await fetchStudents(controller.signal)
+    assert.deepEqual(records, sampleStudents)
+    assert.equal(receivedSignal, controller.signal)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
