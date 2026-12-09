@@ -1,29 +1,36 @@
 import mongoose from "mongoose";
 
+const VALID_STATUSES = ["Applied", "Interview", "Offered", "Placed"];
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 const studentSchema = new mongoose.Schema(
   {
     name: {
       type: String,
-      required: true,
+      required: [true, "Student name is required"],
       trim: true,
     },
     email: {
       type: String,
-      required: true,
+      required: [true, "Email required"],
       unique: true,
       lowercase: true,
       trim: true,
+      match: [EMAIL_PATTERN, "enter valid email"],
     },
     course: {
       type: String,
-      required: true,
+      required: [true, "Course is required"],
       trim: true,
     },
     status: {
       type: String,
-      enum: ["Applied", "Interview", "Offered", "Placed"],
+      enum: {
+        values: VALID_STATUSES,
+        message: "Status must be one of: Applied, Interview, Offered, Placed",
+      },
       default: "Applied",
-      required: true,
+      required: [true, "Placement status is required"],
     },
   },
   { timestamps: true }
