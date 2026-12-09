@@ -29,9 +29,9 @@ function StudentTable({ students, hasFilters, onEdit }) {
               <td>
                 <div className="student-name">
                   <span className="student-avatar" aria-hidden="true">
-                    {student.name.split(' ').map((part) => part[0]).slice(0, 2).join('').toUpperCase()}
+                    {(student.name ?? '').split(' ').map((part) => part[0]).filter(Boolean).slice(0, 2).join('').toUpperCase() || '?'}
                   </span>
-                  <strong>{student.name}</strong>
+                  <strong>{student.name ?? 'Unnamed student'}</strong>
                 </div>
               </td>
               <td className="student-email">{student.email}</td>
