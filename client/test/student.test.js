@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { sampleStudents } from '../src/data/sampleStudents.js'
 import { validateStudent } from '../src/utils/studentValidation.js'
-import { filterStudents } from '../src/utils/studentFilters.js'
+import { filterStudents, paginateStudents } from '../src/utils/studentFilters.js'
 import { buildStudentSearchParams, createStudent, fetchStudents } from '../src/services/studentService.js'
 
 test('sample preview contains the five fictional placement records', () => {
@@ -37,6 +37,22 @@ test('student requests send search, status, and pagination', () => {
     'q=Aanya&status=Applied&page=2&pageSize=5',
   )
   assert.equal(buildStudentSearchParams({ q: ' ', status: 'All statuses' }).toString(), 'page=1&pageSize=10')
+})
+
+test('challenge 3: client pagination clamps empty and out-of-range pages', () => {
+  assert.deepEqual(paginateStudents([], 4, 10), {
+    data: [],
+    pagination: { page: 1, pageSize: 10, total: 0, pages: 0 },
+  })
+
+  const pageTwo = paginateStudents(sampleStudents, 2, 2)
+  assert.equal(pageTwo.pagination.page, 2)
+  assert.equal(pageTwo.pagination.pages, 3)
+  assert.equal(pageTwo.data.length, 2)
+
+  const clamped = paginateStudents(sampleStudents, 99, 2)
+  assert.equal(clamped.pagination.page, 3)
+  assert.deepEqual(clamped.data, [sampleStudents[4]])
 })
 
 test('student service reports failed responses instead of returning success data', async () => {

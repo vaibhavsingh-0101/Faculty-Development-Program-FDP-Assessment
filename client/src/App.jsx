@@ -35,34 +35,41 @@ function App() {
     if (source !== 'api' || query.trim() !== debouncedQuery.trim()) return undefined
 
     const controller = new AbortController()
-    setLoading(true)
-    setError('')
+    let active = true
 
     fetchStudents(
       { q: debouncedQuery, status: statusFilter, page, pageSize: PAGE_SIZE },
       { signal: controller.signal },
     )
       .then((result) => {
+        if (!active) return
         setApiStudents(result.data)
         setPagination(result.pagination)
         setSummary(result.summary)
+        setError('')
+        setLoading(false)
         if (result.pagination.pages > 0 && page > result.pagination.pages) {
           setPage(result.pagination.pages)
+        } else if (result.pagination.pages === 0 && page !== 1) {
+          setPage(1)
         }
       })
       .catch((requestError) => {
-        if (requestError.name === 'AbortError') return
+        if (!active || requestError.name === 'AbortError') return
         setError(requestError.message)
         setApiStudents([])
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false)
+        setPagination({ page: 1, pageSize: PAGE_SIZE, total: 0, pages: 0 })
+        setLoading(false)
       })
 
-    return () => controller.abort()
+    return () => {
+      active = false
+      controller.abort()
+    }
   }, [source, refreshKey, debouncedQuery, statusFilter, page, query])
 
-  const previewPage = paginateStudents(filterStudents(previewStudents, query, statusFilter), page, PAGE_SIZE)
+  const previewFiltered = filterStudents(previewStudents, query, statusFilter)
+  const previewPage = paginateStudents(previewFiltered, page, PAGE_SIZE)
   const visibleStudents = source === 'preview' ? previewPage.data : apiStudents
   const activePagination = source === 'preview' ? previewPage.pagination : pagination
   const hasFilters = Boolean(query.trim()) || statusFilter !== ALL_STATUSES
@@ -91,7 +98,7 @@ function App() {
     setSource(nextSource)
     setPage(1)
     setError('')
-    setLoading(nextSource === 'api')
+    if (nextSource === 'api') setLoading(true)
   }
 
   function retryLoading() {
@@ -100,20 +107,38 @@ function App() {
     setRefreshKey((key) => key + 1)
   }
 
+  function goToPreviousPage() {
+    const nextPage = Math.max(1, activePagination.page - 1)
+    if (nextPage === page) return
+    if (source === 'api') setLoading(true)
+    setPage(nextPage)
+  }
+
+  function goToNextPage() {
+    if (activePagination.pages === 0) return
+    const nextPage = Math.min(activePagination.pages, activePagination.page + 1)
+    if (nextPage === page) return
+    if (source === 'api') setLoading(true)
+    setPage(nextPage)
+  }
+
   function updateQuery(value) {
     setQuery(value)
     setPage(1)
+    if (source === 'api') setLoading(true)
   }
 
   function updateStatus(value) {
     setStatusFilter(value)
     setPage(1)
+    if (source === 'api') setLoading(true)
   }
 
   function clearFilters() {
     setQuery('')
     setStatusFilter(ALL_STATUSES)
     setPage(1)
+    if (source === 'api') setLoading(true)
   }
 
   function savePreviewStudent(values) {
@@ -140,6 +165,7 @@ function App() {
     setEditingStudent(null)
     setNotice(wasEditing ? `${saved.name}'s record was updated.` : `${saved.name} was added to the directory.`)
     if (source === 'api') {
+      setLoading(true)
       setPage(1)
       setRefreshKey((key) => key + 1)
     }
@@ -262,12 +288,16 @@ function App() {
           )}
 
           {(source === 'preview' || !error) && (
-            <div className="pager">
-              <button type="button" onClick={() => setPage((current) => current - 1)} disabled={loading || activePagination.page <= 1}>
+            <div className="pager" aria-label="Student records pagination">
+              <button type="button" onClick={goToPreviousPage} disabled={(source === 'api' && loading) || activePagination.page <= 1}>
                 Prev
               </button>
               <span>Page {activePagination.page} of {pageCount}</span>
-              <button type="button" onClick={() => setPage((current) => current + 1)} disabled={loading || activePagination.pages === 0 || activePagination.page >= activePagination.pages}>
+              <button
+                type="button"
+                onClick={goToNextPage}
+                disabled={(source === 'api' && loading) || activePagination.pages === 0 || activePagination.page >= activePagination.pages}
+              >
                 Next
               </button>
             </div>

@@ -30,3 +30,11 @@ export function getStudentWriteError(error, mongoose) {
 
   return { status: 500, message: "Unable to save student" };
 }
+
+export function studentUpdateOptions() {
+  return {
+    returnDocument: "after",
+    runValidators: true,
+    context: "query",
+  };
+}

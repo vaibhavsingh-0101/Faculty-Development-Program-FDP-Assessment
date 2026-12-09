@@ -1,7 +1,6 @@
-import { ALL_STATUSES } from '../utils/studentFilters.js'
+import { ALL_STATUSES, DEFAULT_PAGE_SIZE } from '../utils/studentFilters.js'
 
 const apiBaseUrl = import.meta.env?.VITE_API_BASE_URL || 'http://localhost:5000/api'
-const DEFAULT_PAGE_SIZE = 10
 
 export function buildStudentSearchParams({ q = '', status = '', page = 1, pageSize = DEFAULT_PAGE_SIZE } = {}) {
   const params = new URLSearchParams()
