@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import StudentForm from './components/StudentForm.jsx'
 import StudentTable from './components/StudentTable.jsx'
 import { sampleStudents } from './data/sampleStudents.js'
-import { createStudent, fetchStudents } from './services/studentService.js'
+import { createStudent, fetchStudents, updateStudent } from './services/studentService.js'
 import { filterStudents } from './utils/studentFilters.js'
 import './App.css'
 
@@ -13,20 +13,42 @@ function App() {
   const [statusFilter, setStatusFilter] = useState('All statuses')
   const [source, setSource] = useState('api')
   const [refreshKey, setRefreshKey] = useState(0)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
+  const [apiState, setApiState] = useState('loading')
+  const [apiError, setApiError] = useState('')
   const [notice, setNotice] = useState('')
   const [formOpen, setFormOpen] = useState(false)
   const [editingStudent, setEditingStudent] = useState(null)
-  const students = source === 'preview' ? previewStudents : apiStudents
+  const apiLoaded = useRef(false)
+  const saveInProgress = useRef(null)
+  const students = source === 'preview'
+    ? previewStudents
+    : apiState === 'success' ? apiStudents : []
 
   useEffect(() => {
-    if (source !== 'api') return
+    if (source !== 'api' || apiLoaded.current) return
 
-    fetchStudents()
-      .then((records) => setApiStudents(records))
-      .catch((requestError) => setError(requestError.message))
-      .finally(() => setLoading(false))
+    const controller = new AbortController()
+    let active = true
+    setApiState('loading')
+    setApiError('')
+
+    fetchStudents({ signal: controller.signal })
+      .then((records) => {
+        if (!active) return
+        setApiStudents(records)
+        apiLoaded.current = true
+        setApiState('success')
+      })
+      .catch((requestError) => {
+        if (!active || requestError.name === 'AbortError') return
+        setApiError(requestError.message)
+        setApiState('error')
+      })
+
+    return () => {
+      active = false
+      controller.abort()
+    }
   }, [source, refreshKey])
 
   const visibleStudents = filterStudents(students, query, statusFilter)
@@ -47,22 +69,57 @@ function App() {
 
   function selectSource(nextSource) {
     setSource(nextSource)
-    setError('')
-    setLoading(nextSource === 'api')
+    setNotice('')
+    if (nextSource === 'api' && !apiLoaded.current) {
+      setApiState('loading')
+      setApiError('')
+    }
   }
 
   function retryLoading() {
-    setError('')
-    setLoading(true)
+    if (source !== 'api' || apiState !== 'error') return
+    setApiError('')
+    setApiState('loading')
+    apiLoaded.current = false
     setRefreshKey((key) => key + 1)
   }
 
   async function handleSave(values) {
+    if (saveInProgress.current) {
+      await saveInProgress.current
+      return
+    }
+
+    const saveRequest = saveStudent(values)
+    saveInProgress.current = saveRequest
+    try {
+      await saveRequest
+    } finally {
+      if (saveInProgress.current === saveRequest) {
+        saveInProgress.current = null
+      }
+    }
+  }
+
+  async function saveStudent(values) {
     if (source === 'preview') {
-      setPreviewStudents((current) => [{ ...values, _id: crypto.randomUUID() }, ...current])
+      if (editingStudent) {
+        setPreviewStudents((current) =>
+          current.map((student) => student._id === editingStudent._id ? { ...student, ...values } : student)
+        )
+      } else {
+        setPreviewStudents((current) => [{ ...values, _id: crypto.randomUUID() }, ...current])
+      }
     } else {
-      const created = await createStudent(values)
-      setApiStudents((current) => [created, ...current])
+      if (editingStudent) {
+        const updated = await updateStudent(values, editingStudent._id)
+        setApiStudents((current) =>
+          current.map((student) => student._id === updated._id ? updated : student)
+        )
+      } else {
+        const created = await createStudent(values)
+        setApiStudents((current) => [created, ...current])
+      }
     }
 
     setFormOpen(false)
@@ -90,7 +147,12 @@ function App() {
             <h1>Campus placement records</h1>
             <p className="heading-copy">A clear view of every student's next step.</p>
           </div>
-          <button className="primary-button" type="button" onClick={openCreateForm}>
+          <button
+            className="primary-button"
+            type="button"
+            onClick={openCreateForm}
+            disabled={source === 'api' && apiState !== 'success'}
+          >
             <span aria-hidden="true">+</span> Add student
           </button>
         </div>
@@ -98,17 +160,17 @@ function App() {
         <section className="summary-grid" aria-label="Placement summary">
           <article className="summary-item summary-total">
             <span className="summary-label">TOTAL STUDENTS</span>
-            <strong>{students.length}</strong>
+            <strong>{source === 'api' && apiState !== 'success' ? '—' : students.length}</strong>
             <span className="summary-foot">In the current view</span>
           </article>
           <article className="summary-item">
             <span className="summary-label">PLACED</span>
-            <strong>{placedCount}</strong>
+            <strong>{source === 'api' && apiState !== 'success' ? '—' : placedCount}</strong>
             <span className="summary-foot">Offer accepted</span>
           </article>
           <article className="summary-item">
             <span className="summary-label">OFFERS</span>
-            <strong>{offeredCount}</strong>
+            <strong>{source === 'api' && apiState !== 'success' ? '—' : offeredCount}</strong>
             <span className="summary-foot">Awaiting decision</span>
           </article>
           <article className="summary-aside">
@@ -122,7 +184,7 @@ function App() {
           <div className="section-heading">
             <div>
               <p className="eyebrow">DIRECTORY</p>
-              <h2 id="records-title">Student records <span>{students.length}</span></h2>
+              <h2 id="records-title">Student records <span>{source === 'api' && apiState !== 'success' ? '—' : students.length}</span></h2>
             </div>
             <div className="source-switch" aria-label="Records source">
               <button
@@ -141,6 +203,12 @@ function App() {
           </div>
 
           {notice && <p className="notice-message" role="status">{notice}</p>}
+          {source === 'preview' && (
+            <p className="notice-message" role="status">Sample preview data — local only; it is not saved to the API.</p>
+          )}
+          {source === 'api' && apiState === 'success' && (
+            <p className="notice-message" role="status">Loaded {apiStudents.length} student records from the API.</p>
+          )}
 
           <div className="table-toolbar">
             <label className="search-field">
@@ -171,18 +239,22 @@ function App() {
                 onClick={() => { setQuery(''); setStatusFilter('All statuses') }}
               >Clear filters</button>
             )}
-            <span className="record-count">{visibleStudents.length} RECORDS</span>
+            <span className="record-count">
+              {source === 'api' && apiState !== 'success' ? '—' : visibleStudents.length} RECORDS
+            </span>
           </div>
 
-          {error && (
+          {source === 'api' && apiState === 'error' && (
             <div className="state-panel error-panel" role="alert">
               <strong>Records could not be loaded</strong>
-              <p>{error}</p>
+              <p>{apiError}</p>
               <button className="secondary-button" type="button" onClick={retryLoading}>Try again</button>
             </div>
           )}
-          {!error && loading && <div className="state-panel" role="status">Loading student records…</div>}
-          {!error && !loading && (
+          {source === 'api' && apiState === 'loading' && (
+            <div className="state-panel" role="status">Loading student records…</div>
+          )}
+          {(source === 'preview' || (source === 'api' && apiState === 'success')) && (
             <StudentTable
               students={visibleStudents}
               hasFilters={Boolean(query || statusFilter !== 'All statuses')}
@@ -191,7 +263,7 @@ function App() {
           )}
           <div className="table-footer">
             <span>PLACEMENT OFFICE <i /></span>
-            <span>{source === 'preview' ? 'SAMPLE DATA' : 'LIVE RECORDS'}</span>
+            <span>{source === 'preview' ? 'SAMPLE PREVIEW · LOCAL ONLY' : 'LIVE API RECORDS'}</span>
           </div>
         </section>
       </section>

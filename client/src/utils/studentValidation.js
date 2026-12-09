@@ -3,6 +3,10 @@ export function validateStudent(student) {
     return 'Name, email, and course are required.'
   }
 
-  // Challenge 2: add email-format and duplicate-email validation.
+  const email = student.email.trim()
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return 'Enter a valid email address.'
+  }
+
   return ''
 }

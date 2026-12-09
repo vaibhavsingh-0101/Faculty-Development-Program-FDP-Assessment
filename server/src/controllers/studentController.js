@@ -27,6 +27,17 @@ export async function listStudents(req, res) {
 
 export async function createStudent(req, res) {
   try {
+    if (typeof req.body.email === "string") {
+      const existing = await Student.findOne({
+        email: req.body.email.trim().toLowerCase(),
+      });
+      if (existing) {
+        return res.status(409).json({
+          success: false,
+          message: "A student with this email already exists",
+        });
+      }
+    }
     const student = await Student.create(req.body);
     return res.status(201).json({ success: true, data: student });
   } catch (error) {
@@ -36,8 +47,29 @@ export async function createStudent(req, res) {
 
 export async function updateStudent(req, res) {
   try {
-    // Challenge 4: validate the ObjectId and enable update validators before saving.
-    const student = await Student.findByIdAndUpdate(req.params.id, req.body, { new: true });
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: "Invalid student id" });
+    }
+
+    if (typeof req.body.email === "string") {
+      const normalizedEmail = req.body.email.trim().toLowerCase();
+      const existing = await Student.findOne({
+        email: normalizedEmail,
+        _id: { $ne: req.params.id },
+      });
+      if (existing) {
+        return res.status(409).json({
+          success: false,
+          message: "A student with this email already exists",
+        });
+      }
+    }
+
+    const student = await Student.findByIdAndUpdate(
+      req.params.id,
+      req.body,
+      { new: true, runValidators: true, context: "query" },
+    );
     if (!student) {
       return res.status(404).json({ success: false, message: "Student not found" });
     }

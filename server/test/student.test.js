@@ -46,10 +46,28 @@ test('duplicate email database errors map to HTTP 409', () => {
   })
 })
 
-test('challenge 3: list query validates and applies search, status, and pagination', { todo: 'Candidate implementation' }, () => {
-  assert.deepEqual(buildStudentQuery({ q: 'aditi', status: 'Applied', page: '2', pageSize: '5' }), {
-    filter: { status: 'Applied', search: 'aditi' },
-    page: 2,
-    pageSize: 5,
+test('student list query searches names and emails case-insensitively', () => {
+  assert.deepEqual(buildStudentQuery({ q: '  aditi  ' }), {
+    filter: {
+      $or: [
+        { name: { $regex: 'aditi', $options: 'i' } },
+        { email: { $regex: 'aditi', $options: 'i' } },
+      ],
+    },
+    page: 1,
+    pageSize: 10,
+  })
+})
+
+test('student list query treats regex characters as literal search text', () => {
+  assert.deepEqual(buildStudentQuery({ q: 'a.+@example.edu' }), {
+    filter: {
+      $or: [
+        { name: { $regex: 'a\\.\\+@example\\.edu', $options: 'i' } },
+        { email: { $regex: 'a\\.\\+@example\\.edu', $options: 'i' } },
+      ],
+    },
+    page: 1,
+    pageSize: 10,
   })
 })

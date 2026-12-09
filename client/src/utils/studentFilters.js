@@ -1,6 +1,9 @@
 export function filterStudents(students, search, status) {
-  // Challenge 1: implement immutable name/email search and status filtering.
-  void search
-  void status
-  return students
+  const normalizedSearch = search.trim().toLowerCase()
+
+  return students.filter((student) => {
+    const matchesStatus = status === 'All statuses' || student.status === status
+    const searchableText = `${student.name} ${student.email}`.toLowerCase()
+    return matchesStatus && searchableText.includes(normalizedSearch)
+  })
 }
