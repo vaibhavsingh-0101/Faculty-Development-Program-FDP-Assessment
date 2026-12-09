@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import StudentForm from './components/StudentForm.jsx'
 import StudentTable from './components/StudentTable.jsx'
 import { sampleStudents } from './data/sampleStudents.js'
-import { createStudent, fetchStudents } from './services/studentService.js'
+import { createStudent, fetchStudents, updateStudent } from './services/studentService.js'
 import { filterStudents } from './utils/studentFilters.js'
 import './App.css'
 
@@ -13,6 +13,8 @@ function App() {
   const [statusFilter, setStatusFilter] = useState('All statuses')
   const [source, setSource] = useState('api')
   const [refreshKey, setRefreshKey] = useState(0)
+  const [page, setPage] = useState(1)
+  const [pagination, setPagination] = useState({ page: 1, pageSize: 10, total: 0, pages: 0 })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -23,15 +25,35 @@ function App() {
   useEffect(() => {
     if (source !== 'api') return
 
-    fetchStudents()
-      .then((records) => setApiStudents(records))
-      .catch((requestError) => setError(requestError.message))
-      .finally(() => setLoading(false))
-  }, [source, refreshKey])
+    const controller = new AbortController()
+    setLoading(true)
+    setError('')
 
-  const visibleStudents = filterStudents(students, query, statusFilter)
+    fetchStudents(
+      { q: query, status: statusFilter, page, limit: pagination.pageSize },
+      { signal: controller.signal },
+    )
+      .then(({ records, pagination: nextPagination }) => {
+        if (controller.signal.aborted) return
+        setApiStudents(records)
+        setPagination(nextPagination)
+      })
+      .catch((requestError) => {
+        if (!controller.signal.aborted) setError(requestError.message)
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false)
+      })
+
+    return () => controller.abort()
+  }, [source, query, statusFilter, page, refreshKey, pagination.pageSize])
+
+  const visibleStudents = source === 'preview'
+    ? filterStudents(students, query, statusFilter)
+    : students
   const placedCount = students.filter((student) => student.status === 'Placed').length
   const offeredCount = students.filter((student) => student.status === 'Offered').length
+  const totalCount = source === 'api' ? pagination.total : students.length
 
   function openCreateForm() {
     setEditingStudent(null)
@@ -49,6 +71,8 @@ function App() {
     setSource(nextSource)
     setError('')
     setLoading(nextSource === 'api')
+    setPage(1)
+    setNotice('')
   }
 
   function retryLoading() {
@@ -59,10 +83,16 @@ function App() {
 
   async function handleSave(values) {
     if (source === 'preview') {
-      setPreviewStudents((current) => [{ ...values, _id: crypto.randomUUID() }, ...current])
+      setPreviewStudents((current) => editingStudent
+        ? current.map((student) => student._id === editingStudent._id ? { ...student, ...values } : student)
+        : [{ ...values, _id: crypto.randomUUID() }, ...current])
     } else {
-      const created = await createStudent(values)
-      setApiStudents((current) => [created, ...current])
+      if (editingStudent) {
+        await updateStudent(editingStudent._id, values)
+      } else {
+        await createStudent(values)
+      }
+      setRefreshKey((key) => key + 1)
     }
 
     setFormOpen(false)
@@ -98,18 +128,18 @@ function App() {
         <section className="summary-grid" aria-label="Placement summary">
           <article className="summary-item summary-total">
             <span className="summary-label">TOTAL STUDENTS</span>
-            <strong>{students.length}</strong>
+            <strong>{totalCount}</strong>
             <span className="summary-foot">In the current view</span>
           </article>
           <article className="summary-item">
             <span className="summary-label">PLACED</span>
             <strong>{placedCount}</strong>
-            <span className="summary-foot">Offer accepted</span>
+            <span className="summary-foot">On this page · offer accepted</span>
           </article>
           <article className="summary-item">
             <span className="summary-label">OFFERS</span>
             <strong>{offeredCount}</strong>
-            <span className="summary-foot">Awaiting decision</span>
+            <span className="summary-foot">On this page · awaiting decision</span>
           </article>
           <article className="summary-aside">
             <span className="aside-symbol" aria-hidden="true">↗</span>
@@ -122,7 +152,7 @@ function App() {
           <div className="section-heading">
             <div>
               <p className="eyebrow">DIRECTORY</p>
-              <h2 id="records-title">Student records <span>{students.length}</span></h2>
+              <h2 id="records-title">Student records <span>{totalCount}</span></h2>
             </div>
             <div className="source-switch" aria-label="Records source">
               <button
@@ -150,13 +180,13 @@ function App() {
                 type="search"
                 value={query}
                 placeholder="Search name or email"
-                onChange={(event) => setQuery(event.target.value)}
+                onChange={(event) => { setQuery(event.target.value); setPage(1) }}
               />
               {query && <button type="button" aria-label="Clear search" onClick={() => setQuery('')}>×</button>}
             </label>
             <label className="filter-field">
               <span className="sr-only">Filter by placement status</span>
-              <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+              <select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setPage(1) }}>
                 <option>All statuses</option>
                 <option>Applied</option>
                 <option>Interview</option>
@@ -168,10 +198,10 @@ function App() {
               <button
                 className="text-button clear-filters"
                 type="button"
-                onClick={() => { setQuery(''); setStatusFilter('All statuses') }}
+                onClick={() => { setQuery(''); setStatusFilter('All statuses'); setPage(1) }}
               >Clear filters</button>
             )}
-            <span className="record-count">{visibleStudents.length} RECORDS</span>
+            <span className="record-count">{source === 'api' ? `${visibleStudents.length} OF ${pagination.total}` : `${visibleStudents.length} RECORDS`}</span>
           </div>
 
           {error && (
@@ -183,11 +213,30 @@ function App() {
           )}
           {!error && loading && <div className="state-panel" role="status">Loading student records…</div>}
           {!error && !loading && (
-            <StudentTable
-              students={visibleStudents}
-              hasFilters={Boolean(query || statusFilter !== 'All statuses')}
-              onEdit={openEditForm}
-            />
+            <>
+              <StudentTable
+                students={visibleStudents}
+                hasFilters={Boolean(query || statusFilter !== 'All statuses')}
+                onEdit={openEditForm}
+              />
+              {source === 'api' && pagination.pages > 1 && (
+                <nav className="pagination-controls" aria-label="Student record pages">
+                  <button
+                    className="secondary-button"
+                    type="button"
+                    disabled={page <= 1 || loading}
+                    onClick={() => setPage((current) => current - 1)}
+                  >Previous</button>
+                  <span>Page {pagination.page} of {pagination.pages}</span>
+                  <button
+                    className="secondary-button"
+                    type="button"
+                    disabled={page >= pagination.pages || loading}
+                    onClick={() => setPage((current) => current + 1)}
+                  >Next</button>
+                </nav>
+              )}
+            </>
           )}
           <div className="table-footer">
             <span>PLACEMENT OFFICE <i /></span>
@@ -204,6 +253,7 @@ function App() {
       {formOpen && (
         <StudentForm
           student={editingStudent}
+          existingStudents={students}
           onClose={() => { setFormOpen(false); setEditingStudent(null) }}
           onSubmit={handleSave}
         />

@@ -113,4 +113,4 @@ Do not merge your pull request unless the assessor explicitly instructs you to d
 
 ## Evaluation
 
-Your submission will be assessed on correctness, completeness, validation, API behavior, data integrity, asynchronous state handling, error handling, code clarity, and preservation of existing functionality. Partial credit may be awarded for correct, well-scoped implementations even if every requirement is not completed.
+Your submission will be assessed on correctness, completeness, validation, API behavior, data integrity, asynchronous state handling, error handling, code clarity, and preservation of existing functionality. Partial credit may be awarded for correct, well-scoped implementation

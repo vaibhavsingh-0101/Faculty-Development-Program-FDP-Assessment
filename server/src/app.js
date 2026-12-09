@@ -23,4 +23,18 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
+app.use((_req, res) => {
+  res.status(404).json({ success: false, message: "Route not found" });
+});
+
+app.use((error, _req, res, _next) => {
+  if (res.headersSent) return;
+
+  if (error instanceof SyntaxError && error.status === 400 && "body" in error) {
+    return res.status(400).json({ success: false, message: "Request body must be valid JSON" });
+  }
+
+  return res.status(500).json({ success: false, message: "An unexpected server error occurred" });
+});
+
 export default app;

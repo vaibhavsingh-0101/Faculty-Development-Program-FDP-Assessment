@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 # TrainX Faculty Development Program (FDP)
 ## MERN Stack Technical Assessment
 
@@ -430,6 +429,3 @@ All participants must follow these conditions.
 - Respond to evaluator questions or requested changes within the announced evaluation window.
 
 Failure to follow the submission rules may affect the evaluation, regardless of whether the application appears functional.
-=======
-# Faculty-Development-Program-FDP-Assessment
->>>>>>> 045835d17e80ca36e6922aa5cd2b40693a8ecac9
