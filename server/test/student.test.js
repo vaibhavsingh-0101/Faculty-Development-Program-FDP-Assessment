@@ -22,6 +22,7 @@ test('student schema requires the core fields and timestamps', async () => {
     assert.ok(error.errors.name)
     assert.ok(error.errors.email)
     assert.ok(error.errors.course)
+    assert.ok(error.errors.status)
     return true
   })
   assert.equal(Student.schema.options.timestamps, true)
@@ -46,10 +47,21 @@ test('duplicate email database errors map to HTTP 409', () => {
   })
 })
 
-test('challenge 3: list query validates and applies search, status, and pagination', { todo: 'Candidate implementation' }, () => {
+test('list query applies escaped name/email search, status, and pagination', () => {
   assert.deepEqual(buildStudentQuery({ q: 'aditi', status: 'Applied', page: '2', pageSize: '5' }), {
-    filter: { status: 'Applied', search: 'aditi' },
+    filter: { status: 'Applied', $or: [{ name: /aditi/i }, { email: /aditi/i }] },
     page: 2,
     pageSize: 5,
   })
+  assert.deepEqual(buildStudentQuery({ search: 'a.*', limit: '25' }), {
+    filter: { $or: [{ name: /a\.\*/i }, { email: /a\.\*/i }] },
+    page: 1,
+    pageSize: 25,
+  })
+})
+
+test('list query rejects invalid status and pagination values', () => {
+  assert.throws(() => buildStudentQuery({ status: 'Pending' }), /valid placement status/i)
+  assert.throws(() => buildStudentQuery({ page: '0' }), /page/i)
+  assert.throws(() => buildStudentQuery({ limit: '101' }), /limit/i)
 })

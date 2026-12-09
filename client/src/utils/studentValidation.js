@@ -1,8 +1,19 @@
 export function validateStudent(student) {
-  if (!student.name.trim() || !student.email.trim() || !student.course.trim()) {
-    return 'Name, email, and course are required.'
+  const errors = {}
+  const name = student.name.trim()
+  const email = student.email.trim()
+  const course = student.course.trim()
+
+  if (!name) errors.name = 'Student name is required.'
+  if (!email) {
+    errors.email = 'Email address is required.'
+  } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    errors.email = 'Enter a valid email address.'
+  }
+  if (!course) errors.course = 'Course is required.'
+  if (!['Applied', 'Interview', 'Offered', 'Placed'].includes(student.status)) {
+    errors.status = 'Choose a valid placement status.'
   }
 
-  // Challenge 2: add email-format and duplicate-email validation.
-  return ''
+  return errors
 }

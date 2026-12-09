@@ -13,16 +13,23 @@ test('sample preview contains the five fictional placement records', () => {
 })
 
 test('form validation rejects missing required fields', () => {
-  assert.match(validateStudent({ name: '', email: 'a@example.edu', course: 'BCA' }), /required/i)
-  assert.equal(validateStudent({ name: 'Aditi Sharma', email: 'a@example.edu', course: 'BCA' }), '')
+  assert.deepEqual(validateStudent({ name: '', email: 'a@example.edu', course: 'BCA', status: 'Applied' }), {
+    name: 'Student name is required.',
+  })
+  assert.deepEqual(validateStudent({ name: 'Aditi Sharma', email: 'a@example.edu', course: 'BCA', status: 'Applied' }), {})
 })
 
-test('challenge 1: search and status filtering work together', { todo: 'Candidate implementation' }, () => {
+test('search and status filtering work together without case sensitivity', () => {
   assert.deepEqual(filterStudents(sampleStudents, 'SHARMA', 'Applied'), [sampleStudents[0]])
+  assert.deepEqual(filterStudents(sampleStudents, 'RAHUL.VERMA@EXAMPLE.EDU', 'Interview'), [sampleStudents[1]])
+  assert.deepEqual(filterStudents(sampleStudents, '', 'Placed'), [sampleStudents[3]])
 })
 
-test('challenge 2: malformed and duplicate email values are rejected', { todo: 'Candidate implementation' }, () => {
-  assert.match(validateStudent({ name: 'Aditi', email: 'not-an-email', course: 'BCA' }), /email/i)
+test('form validation reports malformed email and missing status by field', () => {
+  assert.deepEqual(validateStudent({ name: 'Aditi', email: 'not-an-email', course: 'BCA', status: '' }), {
+    email: 'Enter a valid email address.',
+    status: 'Choose a valid placement status.',
+  })
 })
 
 test('student service reports failed responses instead of returning success data', async () => {

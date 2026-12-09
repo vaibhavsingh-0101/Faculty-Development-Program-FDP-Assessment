@@ -87,6 +87,11 @@ h2 span { margin-left: 6px; color: #91a099; font: 500 12px var(--sans); }
 .form-error { margin: 0; color: #a34538; font-size: 11px; }
 .form-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 6px; }
 .cancel-button { min-height: 40px; padding: 0 13px; border: 1px solid #dfe7e2; border-radius: 4px; color: #596961; background: white; font-size: 12px; }
+.pagination-controls { min-height: 58px; display: flex; justify-content: center; align-items: center; gap: 16px; border-top: 1px solid var(--line); color: #71807a; font-size: 11px; }
+.pagination-controls .cancel-button { min-height: 32px; }
+.field-error { color: #a34538; font-size: 10px; font-weight: 400; }
+.form-field input[aria-invalid="true"], .form-field select[aria-invalid="true"] { border-color: #c76b5d; }
+.student-form button:disabled, .modal-close:disabled, .pagination-controls button:disabled { cursor: not-allowed; opacity: .55; }
 
 @media (max-width: 760px) {
   .topbar { height: 60px; flex-basis: 60px; padding: 0 20px; }
