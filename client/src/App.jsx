@@ -1,13 +1,17 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import StudentForm from './components/StudentForm.jsx'
 import StudentTable from './components/StudentTable.jsx'
 import { sampleStudents } from './data/sampleStudents.js'
-import { createStudent, fetchStudents } from './services/studentService.js'
+import { createStudent, fetchStudentsPage, updateStudent } from './services/studentService.js'
 import { filterStudents } from './utils/studentFilters.js'
 import './App.css'
 
+const PAGE_LIMIT = 10
+
 function App() {
   const [apiStudents, setApiStudents] = useState([])
+  const [pagination, setPagination] = useState(null)
+  const [page, setPage] = useState(1)
   const [previewStudents, setPreviewStudents] = useState(sampleStudents)
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState('All statuses')
@@ -18,18 +22,53 @@ function App() {
   const [notice, setNotice] = useState('')
   const [formOpen, setFormOpen] = useState(false)
   const [editingStudent, setEditingStudent] = useState(null)
+
+  const latestRequestRef = useRef(0)
+
   const students = source === 'preview' ? previewStudents : apiStudents
 
   useEffect(() => {
     if (source !== 'api') return
 
-    fetchStudents()
-      .then((records) => setApiStudents(records))
-      .catch((requestError) => setError(requestError.message))
-      .finally(() => setLoading(false))
-  }, [source, refreshKey])
+    const requestId = latestRequestRef.current + 1
+    latestRequestRef.current = requestId
+    const controller = new AbortController()
 
-  const visibleStudents = filterStudents(students, query, statusFilter)
+    const timer = setTimeout(() => {
+      setLoading(true)
+      setError('')
+
+      fetchStudentsPage(
+        { q: query, status: statusFilter, page, limit: PAGE_LIMIT },
+        { signal: controller.signal },
+      )
+        .then(({ data, pagination: nextPagination }) => {
+          if (requestId !== latestRequestRef.current) return
+          setApiStudents(data)
+          setPagination(nextPagination)
+        })
+        .catch((requestError) => {
+          if (requestError?.name === 'AbortError') return
+          if (requestId !== latestRequestRef.current) return
+          setError(requestError.message || 'Unable to load student records.')
+        })
+        .finally(() => {
+          if (requestId !== latestRequestRef.current) return
+          setLoading(false)
+        })
+    }, query ? 150 : 0)
+
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [source, query, statusFilter, page, refreshKey])
+
+  const visibleStudents = source === 'preview'
+    ? filterStudents(previewStudents, query, statusFilter)
+    : apiStudents
+
+  const totalCount = source === 'api' && pagination ? pagination.total : students.length
   const placedCount = students.filter((student) => student.status === 'Placed').length
   const offeredCount = students.filter((student) => student.status === 'Offered').length
 
@@ -46,9 +85,28 @@ function App() {
   }
 
   function selectSource(nextSource) {
+    latestRequestRef.current += 1
     setSource(nextSource)
+    setPage(1)
     setError('')
+    setNotice('')
     setLoading(nextSource === 'api')
+  }
+
+  function handleSearchChange(nextQuery) {
+    setQuery(nextQuery)
+    setPage(1)
+  }
+
+  function handleStatusChange(nextStatus) {
+    setStatusFilter(nextStatus)
+    setPage(1)
+  }
+
+  function clearAllFilters() {
+    setQuery('')
+    setStatusFilter('All statuses')
+    setPage(1)
   }
 
   function retryLoading() {
@@ -58,16 +116,35 @@ function App() {
   }
 
   async function handleSave(values) {
-    if (source === 'preview') {
-      setPreviewStudents((current) => [{ ...values, _id: crypto.randomUUID() }, ...current])
+    if (editingStudent) {
+      if (source === 'preview') {
+        setPreviewStudents((current) =>
+          current.map((item) =>
+            item._id === editingStudent._id ? { ...item, ...values } : item,
+          ),
+        )
+      } else {
+        const updated = await updateStudent(editingStudent._id, values)
+        setApiStudents((current) =>
+          current.map((item) => (item._id === updated._id ? updated : item)),
+        )
+        setRefreshKey((key) => key + 1)
+      }
+      setNotice('Student updated.')
     } else {
-      const created = await createStudent(values)
-      setApiStudents((current) => [created, ...current])
+      if (source === 'preview') {
+        setPreviewStudents((current) => [{ ...values, _id: crypto.randomUUID() }, ...current])
+      } else {
+        const created = await createStudent(values)
+        setApiStudents((current) => [created, ...current])
+        setPage(1)
+        setRefreshKey((key) => key + 1)
+      }
+      setNotice('Student added.')
     }
 
     setFormOpen(false)
     setEditingStudent(null)
-    setNotice(editingStudent ? 'Student updated.' : 'Student added.')
   }
 
   return (
@@ -98,7 +175,7 @@ function App() {
         <section className="summary-grid" aria-label="Placement summary">
           <article className="summary-item summary-total">
             <span className="summary-label">TOTAL STUDENTS</span>
-            <strong>{students.length}</strong>
+            <strong>{totalCount}</strong>
             <span className="summary-foot">In the current view</span>
           </article>
           <article className="summary-item">
@@ -122,7 +199,7 @@ function App() {
           <div className="section-heading">
             <div>
               <p className="eyebrow">DIRECTORY</p>
-              <h2 id="records-title">Student records <span>{students.length}</span></h2>
+              <h2 id="records-title">Student records <span>{totalCount}</span></h2>
             </div>
             <div className="source-switch" aria-label="Records source">
               <button
@@ -150,13 +227,13 @@ function App() {
                 type="search"
                 value={query}
                 placeholder="Search name or email"
-                onChange={(event) => setQuery(event.target.value)}
+                onChange={(event) => handleSearchChange(event.target.value)}
               />
-              {query && <button type="button" aria-label="Clear search" onClick={() => setQuery('')}>×</button>}
+              {query && <button type="button" aria-label="Clear search" onClick={() => handleSearchChange('')}>×</button>}
             </label>
             <label className="filter-field">
               <span className="sr-only">Filter by placement status</span>
-              <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+              <select value={statusFilter} onChange={(event) => handleStatusChange(event.target.value)}>
                 <option>All statuses</option>
                 <option>Applied</option>
                 <option>Interview</option>
@@ -168,7 +245,7 @@ function App() {
               <button
                 className="text-button clear-filters"
                 type="button"
-                onClick={() => { setQuery(''); setStatusFilter('All statuses') }}
+                onClick={clearAllFilters}
               >Clear filters</button>
             )}
             <span className="record-count">{visibleStudents.length} RECORDS</span>
@@ -183,11 +260,36 @@ function App() {
           )}
           {!error && loading && <div className="state-panel" role="status">Loading student records…</div>}
           {!error && !loading && (
-            <StudentTable
-              students={visibleStudents}
-              hasFilters={Boolean(query || statusFilter !== 'All statuses')}
-              onEdit={openEditForm}
-            />
+            <>
+              <StudentTable
+                students={visibleStudents}
+                hasFilters={Boolean(query || statusFilter !== 'All statuses')}
+                onEdit={openEditForm}
+              />
+              {source === 'api' && pagination && pagination.pages > 1 && (
+                <div className="pagination-bar" aria-label="Pagination">
+                  <button
+                    type="button"
+                    className="cancel-button"
+                    disabled={page <= 1}
+                    onClick={() => setPage((current) => Math.max(1, current - 1))}
+                  >
+                    Previous
+                  </button>
+                  <span className="pagination-info">
+                    Page {pagination.page} of {pagination.pages}
+                  </span>
+                  <button
+                    type="button"
+                    className="cancel-button"
+                    disabled={page >= pagination.pages}
+                    onClick={() => setPage((current) => Math.min(pagination.pages, current + 1))}
+                  >
+                    Next
+                  </button>
+                </div>
+              )}
+            </>
           )}
           <div className="table-footer">
             <span>PLACEMENT OFFICE <i /></span>
@@ -204,6 +306,7 @@ function App() {
       {formOpen && (
         <StudentForm
           student={editingStudent}
+          existingStudents={students}
           onClose={() => { setFormOpen(false); setEditingStudent(null) }}
           onSubmit={handleSave}
         />
