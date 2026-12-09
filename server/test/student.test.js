@@ -43,10 +43,40 @@ test('student schema restricts placement status and declares unique normalized e
   assert.equal(Student.schema.path('email').options.unique, true)
 })
 
+test('student schema rejects malformed email addresses', async () => {
+  const student = new Student({
+    name: 'Aditi Sharma',
+    email: 'not-an-email',
+    course: 'B.Tech CSE',
+    status: 'Applied',
+  })
+
+  await assert.rejects(student.validate(), (error) => Boolean(error.errors.email))
+})
+
 test('duplicate email database errors map to HTTP 409', () => {
   assert.deepEqual(getStudentWriteError({ code: 11000 }, mongoose), {
     status: 409,
     message: 'A student with this email already exists',
+  })
+})
+
+test('student validation and malformed ID errors are safe client errors', async () => {
+  const student = new Student({ name: 'Aditi', email: 'bad-email', course: 'BCA' })
+  await assert.rejects(student.validate(), (error) => {
+    const result = getStudentWriteError(error, mongoose)
+    assert.equal(result.status, 400)
+    assert.match(result.message, /email address must be valid/i)
+    assert.doesNotMatch(result.message, /bad-email/)
+    return true
+  })
+
+  assert.deepEqual(getStudentWriteError(
+    { name: 'CastError', kind: 'ObjectId' },
+    mongoose,
+  ), {
+    status: 400,
+    message: 'Student ID is not valid',
   })
 })
 

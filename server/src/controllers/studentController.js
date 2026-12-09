@@ -52,9 +52,15 @@ export async function createStudent(req, res) {
 }
 
 export async function updateStudent(req, res) {
+  if (!mongoose.isObjectIdOrHexString(req.params.id)) {
+    return res.status(400).json({ success: false, message: "Student ID is not valid" });
+  }
+
   try {
-    // Challenge 4: validate the ObjectId and enable update validators before saving.
-    const student = await Student.findByIdAndUpdate(req.params.id, req.body, { new: true });
+    const student = await Student.findByIdAndUpdate(req.params.id, req.body, {
+      new: true,
+      runValidators: true,
+    });
     if (!student) {
       return res.status(404).json({ success: false, message: "Student not found" });
     }

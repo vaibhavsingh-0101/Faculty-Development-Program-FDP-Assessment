@@ -1,5 +1,7 @@
 import mongoose from "mongoose";
 
+const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 const studentSchema = new mongoose.Schema(
   {
     name: {
@@ -13,6 +15,7 @@ const studentSchema = new mongoose.Schema(
       unique: true,
       lowercase: true,
       trim: true,
+      match: [emailPattern, "Email address must be valid"],
     },
     course: {
       type: String,
