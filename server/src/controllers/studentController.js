@@ -36,6 +36,12 @@ export async function createStudent(req, res) {
 
 export async function updateStudent(req, res) {
   try {
+        if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid student ID"
+      });
+    }
     // Challenge 4: validate the ObjectId and enable update validators before saving.
     const student = await Student.findByIdAndUpdate(req.params.id, req.body, { new: true });
     if (!student) {

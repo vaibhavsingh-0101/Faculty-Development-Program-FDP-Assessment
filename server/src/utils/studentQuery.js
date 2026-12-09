@@ -1,4 +1,22 @@
 export function buildStudentQuery(_query) {
-  // Challenge 3: validate query parameters and build search/status filters and pagination.
-  return { filter: {}, page: 1, pageSize: 10 };
+    
+  const { search, status, page, pageSize } = _query;
+  const filter = {};
+
+  if (search) {
+    filter.$or = [
+      { name: { $regex: search, $options: "i" } },
+      { email: { $regex: search, $options: "i" } },
+    ];
+  }
+
+  if (status) {
+    filter.status = status;
+  }
+
+  return {
+    filter,
+    page: parseInt(page) || 1,
+    pageSize: parseInt(pageSize) || 10
+  };
 }
