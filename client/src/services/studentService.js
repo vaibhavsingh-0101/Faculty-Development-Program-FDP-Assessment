@@ -1,6 +1,6 @@
 const apiBaseUrl = import.meta.env?.VITE_API_BASE_URL || 'http://localhost:5000/api'
 
-async function request(path, options) {
+async function request(path, options = {}) {
   const response = await fetch(`${apiBaseUrl}${path}`, {
     headers: { 'Content-Type': 'application/json' },
     ...options,
@@ -11,16 +11,30 @@ async function request(path, options) {
     throw new Error(payload.message || `Request failed with status ${response.status}`)
   }
 
-  return payload.data
+  return payload
 }
 
-export async function fetchStudents() {
-  return request('/students')
+export async function fetchStudents({ q, status, page = 1, limit = 10 } = {}, { signal } = {}) {
+  const params = new URLSearchParams({ page: String(page), limit: String(limit) })
+  if (q) params.set('q', q)
+  if (status && status !== 'All statuses') params.set('status', status)
+
+  const payload = await request(`/students?${params}`, { signal })
+  return { records: payload.data, pagination: payload.pagination }
 }
 
 export async function createStudent(student) {
-  return request('/students', {
+  const payload = await request('/students', {
     method: 'POST',
     body: JSON.stringify(student),
   })
+  return payload.data
+}
+
+export async function updateStudent(id, student) {
+  const payload = await request(`/students/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: JSON.stringify(student),
+  })
+  return payload.data
 }
