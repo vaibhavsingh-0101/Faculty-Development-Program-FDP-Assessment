@@ -1,6 +1,10 @@
 import mongoose from "mongoose";
 import Student from "../models/Student.js";
-import { buildStudentQuery } from "../utils/studentQuery.js";
+import {
+  buildStudentDatabaseFilter,
+  buildStudentQuery,
+  StudentQueryError,
+} from "../utils/studentQuery.js";
 import { getStudentWriteError } from "../utils/studentErrors.js";
 
 function sendWriteError(error, res) {
@@ -9,11 +13,24 @@ function sendWriteError(error, res) {
 }
 
 export async function listStudents(req, res) {
+  let query;
   try {
-    const { filter, page, pageSize } = buildStudentQuery(req.query);
+    query = buildStudentQuery(req.query);
+  } catch (error) {
+    if (error instanceof StudentQueryError) {
+      return res.status(400).json({ success: false, message: error.message });
+    }
+
+    return res.status(500).json({ success: false, message: "Unable to load students" });
+  }
+
+  const { filter, page, pageSize } = query;
+  const databaseFilter = buildStudentDatabaseFilter(filter);
+
+  try {
     const [students, total] = await Promise.all([
-      Student.find(filter).sort({ createdAt: -1 }).skip((page - 1) * pageSize).limit(pageSize),
-      Student.countDocuments(filter),
+      Student.find(databaseFilter).sort({ createdAt: -1 }).skip((page - 1) * pageSize).limit(pageSize),
+      Student.countDocuments(databaseFilter),
     ]);
     return res.status(200).json({
       success: true,

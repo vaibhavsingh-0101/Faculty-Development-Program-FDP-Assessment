@@ -2,7 +2,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import mongoose from 'mongoose'
 import Student from '../src/models/Student.js'
-import { buildStudentQuery } from '../src/utils/studentQuery.js'
+import {
+  buildStudentDatabaseFilter,
+  buildStudentQuery,
+  StudentQueryError,
+} from '../src/utils/studentQuery.js'
 import { getStudentWriteError } from '../src/utils/studentErrors.js'
 import { assessmentStudents } from '../src/data/assessmentStudents.js'
 
@@ -46,10 +50,37 @@ test('duplicate email database errors map to HTTP 409', () => {
   })
 })
 
-test('challenge 3: list query validates and applies search, status, and pagination', { todo: 'Candidate implementation' }, () => {
+test('challenge 3: list query applies search, status, and pagination', () => {
   assert.deepEqual(buildStudentQuery({ q: 'aditi', status: 'Applied', page: '2', pageSize: '5' }), {
     filter: { status: 'Applied', search: 'aditi' },
     page: 2,
     pageSize: 5,
+  })
+  assert.deepEqual(buildStudentQuery({ search: '  aditi  ', limit: '20' }), {
+    filter: { search: 'aditi' },
+    page: 1,
+    pageSize: 20,
+  })
+})
+
+test('student list query rejects invalid filters and pagination values', () => {
+  for (const query of [
+    { status: 'Pending' },
+    { q: ['aditi'] },
+    { page: '0' },
+    { page: '1.5' },
+    { limit: '101' },
+  ]) {
+    assert.throws(() => buildStudentQuery(query), StudentQueryError)
+  }
+})
+
+test('student database filter searches both name and email with literal text', () => {
+  assert.deepEqual(buildStudentDatabaseFilter({ status: 'Applied', search: 'a.b' }), {
+    status: 'Applied',
+    $or: [
+      { name: { $regex: 'a\\.b', $options: 'i' } },
+      { email: { $regex: 'a\\.b', $options: 'i' } },
+    ],
   })
 })
